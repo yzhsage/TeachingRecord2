@@ -16,10 +16,11 @@
   src/studentRecords.js
   src/students.js
 
-【新增的檔案 15 個】
+【新增的檔案 16 個】
   scripts/assessmentRows.test.mjs
   scripts/assessmentTabs.test.mjs
   scripts/classSync.test.mjs
+  scripts/columnOrder.test.mjs
   scripts/dateFormat.test.mjs
   scripts/friendlyError.test.mjs
   scripts/membership.test.mjs
@@ -33,4 +34,4 @@
   src/theme.js
   src/videoLink.js
 
-覆蓋後請執行：npm test（應為 64 項全過）、npm run build。
+覆蓋後請執行：npm test（應為 72 項全過）、npm run build。

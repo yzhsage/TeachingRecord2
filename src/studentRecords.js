@@ -8,7 +8,7 @@
    The admin and the parent see the exact same snapshot, so what the teacher
    sees in 學生總覽 is what the family sees. */
 import { normalizeAttendanceStatus, COUNTED_ATTENDANCE_BASE_STATUSES } from "./attendance.js";
-import { numericScore } from "./assessment.js";
+import { compareAssessmentColumns, dateOfMs, idCreatedAt, numericScore } from "./assessment.js";
 
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const valuesOf = (value) => (isObject(value) ? Object.values(value) : Array.isArray(value) ? value : []).filter(isObject);
@@ -36,13 +36,10 @@ function hasScore(row) {
 }
 
 /** Columns created in the app get ids from Date.now().toString(36); exams
-    have no date field, so the id is the best clue for their order. */
+    have no date field, so the id is a clue for their order. */
 export function dateFromGenId(id) {
-  const match = /^([0-9a-z]{8})[0-9a-z]{1,6}$/.exec(String(id || ""));
-  if (!match) return "";
-  const ms = parseInt(match[1], 36);
-  if (!(ms > Date.UTC(2015, 0, 1) && ms < Date.UTC(2100, 0, 1))) return "";
-  return new Date(ms + 8 * 3600 * 1000).toISOString().slice(0, 10);
+  const ms = idCreatedAt(id);
+  return ms === null ? "" : dateOfMs(ms);
 }
 
 const assessmentKey = (row) => `${row.classId}|${row.type}|${row.assessmentId}`;
@@ -145,6 +142,7 @@ function buildOne(studentId, student, context, now) {
       date: text(row.date),
       range: text(row.range),
       ...(text(row.subject) ? { subject: text(row.subject) } : {}),
+      ...(Number(row.createdAt) > 0 ? { createdAt: Number(row.createdAt) } : {}),
       score: cell.raw,
       rank: cell.rank || text(row.rank),
       ...(average && average.count >= MIN_CLASS_AVG_COUNT ? { classAvg: average.avg, classCount: average.count } : {}),
@@ -320,7 +318,7 @@ export function buildStudentCard(snapshot, { classId = "all", type = "all" } = {
         typeLabel: ASSESSMENT_TYPE_LABEL[kind],
         name: row.name || ASSESSMENT_TYPE_LABEL[kind],
         date: row.date || "",
-        sortDate: row.date || dateFromGenId(row.assessmentId),
+        createdAt: Number(row.createdAt) > 0 ? Number(row.createdAt) : 0,
         range: row.range || "",
         subject: row.subject || "",
         raw: cell.raw,
@@ -330,7 +328,7 @@ export function buildStudentCard(snapshot, { classId = "all", type = "all" } = {
         assessmentId: row.assessmentId || "",
       };
     })
-    .sort((a, b) => a.sortDate.localeCompare(b.sortDate) || a.assessmentId.localeCompare(b.assessmentId));
+    .sort((a, b) => compareAssessmentColumns({ id: a.assessmentId, name: a.name, date: a.date, createdAt: a.createdAt }, { id: b.assessmentId, name: b.name, date: b.date, createdAt: b.createdAt }) || a.assessmentId.localeCompare(b.assessmentId));
   const types = [...new Set(allScores.map((row) => row.type))];
   const scores = type === "all" ? allScores : allScores.filter((row) => row.type === type);
   const numeric = scores.filter((row) => row.value !== null);

@@ -14,7 +14,7 @@ import { cleanupOrphanStudentProfiles, loadStudentFirstKey, saveStudentFirstKey 
 import StudentOverview from "./StudentOverview.jsx";
 import { startPortalAutoPublish } from "./portalPublish";
 import { eventTypeMeta, eventDates, eventsOnDate, isContinuousEvent, normalizeEvent } from "./calendar";
-import { activeSubjectTab, assessmentCapacity, assessmentSubjectTabs, buildScoreDistribution, columnsOfSubject, median, numericScore, scoreBand, scoreDelta, scorePercent, studentsEnrolledOnDate, updateAssessmentColumn } from "./assessment";
+import { activeSubjectTab, assessmentCapacity, assessmentSubjectTabs, buildScoreDistribution, columnsOfSubject, compareAssessmentColumns, median, numericScore, scoreBand, scoreDelta, scorePercent, studentsEnrolledOnDate, updateAssessmentColumn } from "./assessment";
 import { ATTENDANCE_MODIFIER_STATUSES, ATTENDANCE_STATUSES, attendanceHasStatus, findAttendanceAnomalies, normalizeAttendanceStatus, serializeAttendanceStatus, summarizeAttendanceRecords, toggleAttendanceStatus, wholeDayAttendanceStatus } from "./attendance";
 import { DateField, TimeField } from "./DateTimeFields.jsx";
 import { normalizeVideoLink } from "./videoLink.js";
@@ -2151,7 +2151,7 @@ function AssessmentTab({ cls, storageKeyName, unitLabel, withSegment, withRank }
 
   function addColumn() {
     if (!newName.trim()) return;
-    const col = { id: genId(), name: newName.trim(), date: withSegment ? newDate : "", subject: newSubject, segment: withSegment ? newSegment.trim() : "" };
+    const col = { id: genId(), createdAt: Date.now(), name: newName.trim(), date: withSegment ? newDate : "", subject: newSubject, segment: withSegment ? newSegment.trim() : "" };
     setData((prev) => ({ ...prev, columns: [...prev.columns, col] }));
     setNewName(""); setNewSegment(""); setAdding(false);
     setSubjectTab(col.subject || ""); setSegmentFilter("all"); // show the exam that was just added
@@ -2223,7 +2223,7 @@ function AssessmentTab({ cls, storageKeyName, unitLabel, withSegment, withRank }
 
   const filteredColumns = tabColumns
     .filter((c) => !withSegment || segmentFilter === "all" || c.segment === segmentFilter)
-    .sort((a, b) => (a.date || "").localeCompare(b.date || ""));
+    .sort(compareAssessmentColumns);
 
   // 已停班的學生：只有在這個班曾經留下成績資料時才繼續顯示（保留歷史紀錄），
   // 否則不出現在名單裡（例如停班之後才新增的考試）。

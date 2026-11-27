@@ -104,3 +104,88 @@ export function activeSubjectTab(tabs, columns, requested) {
 
 /** The exams that belong to one subject tab ("" = no subject). */
 export const columnsOfSubject = (columns, subject) => (Array.isArray(columns) ? columns : []).filter((column) => (column?.subject || "") === subject);
+
+/* ---------- order of the exams in a table ---------------------------------
+   An exam column has no position of its own, and a 段考 has no date. The order
+   used to be "whatever order the database returned the columns in", which is
+   the alphabetical order of their ids. Columns made by older versions of the
+   app can have ids that do not sort by creation time, so a newer 段考 could
+   appear in front of an older one after a reload.
+
+   The order is now decided by the exam itself:
+     1. its date, or when it was created (for exams without a date)
+     2. the exact creation time
+     3. the numbers in its name, read as numbers: 一段 before 二段, 第3次 before 第10次
+   Exams whose creation time is unknown (older data) count as the oldest. */
+
+/** App-made ids are Date.now().toString(36) + a few random characters. */
+export function idCreatedAt(id) {
+  const match = /^([0-9a-z]{8})[0-9a-z]{5,6}$/.exec(String(id || ""));
+  if (!match) return null;
+  const ms = parseInt(match[1], 36);
+  // an id cannot be newer than "now": that also rejects random-looking ids that only happen to decode to a time
+  return ms > Date.UTC(2015, 0, 1) && ms < Date.now() + 2 * 86400000 ? ms : null;
+}
+
+/** When the exam was created, in ms: the saved createdAt, else read from the id, else null. */
+export function columnCreatedAt(column) {
+  const saved = Number(column?.createdAt);
+  if (Number.isFinite(saved) && saved > 0) return saved;
+  return idCreatedAt(column?.id);
+}
+
+/** Taiwan calendar date (UTC+8) of a time in ms, "YYYY-MM-DD". */
+export function dateOfMs(ms) {
+  return new Date(ms + 8 * 3600 * 1000).toISOString().slice(0, 10);
+}
+
+/** The date an exam sorts by: its own date, else the day it was created, else "" (unknown = oldest). */
+export function columnSortDate(column) {
+  if (column?.date) return String(column.date);
+  const created = columnCreatedAt(column);
+  return created === null ? "" : dateOfMs(created);
+}
+
+const CHINESE_DIGITS = { 零: 0, 〇: 0, 一: 1, 二: 2, 兩: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
+function chineseNumber(token) {
+  if (!token.includes("十")) return Number([...token].map((ch) => CHINESE_DIGITS[ch]).join(""));
+  let total = 0;
+  let current = 0;
+  for (const ch of token) {
+    if (ch === "十") { total += (current || 1) * 10; current = 0; } else current = CHINESE_DIGITS[ch];
+  }
+  return total + current;
+}
+function nameTokens(name) {
+  const tokens = [];
+  for (const match of String(name ?? "").matchAll(/(\d+)|([零〇一二兩三四五六七八九十]+)|([^\d零〇一二兩三四五六七八九十]+)/g)) {
+    tokens.push(match[1] !== undefined ? Number(match[1]) : match[2] !== undefined ? chineseNumber(match[2]) : match[3]);
+  }
+  return tokens;
+}
+
+/** Compares exam names so that the numbers in them count as numbers
+    (高二上一段 < 高二上二段, 第三次 < 第十次, 高一 < 高二, 上 < 下). */
+export function naturalNameCompare(a, b) {
+  const left = nameTokens(a);
+  const right = nameTokens(b);
+  for (let i = 0; i < Math.min(left.length, right.length); i += 1) {
+    const x = left[i];
+    const y = right[i];
+    if (typeof x === "number" && typeof y === "number") { if (x !== y) return x < y ? -1 : 1; }
+    else if (typeof x === "number") return -1;
+    else if (typeof y === "number") return 1;
+    else if (x !== y) return x < y ? -1 : 1;
+  }
+  return left.length - right.length;
+}
+
+/** Sort function for exam columns (and for the same exam rows on a student card). */
+export function compareAssessmentColumns(a, b) {
+  const byDate = columnSortDate(a).localeCompare(columnSortDate(b));
+  if (byDate) return byDate;
+  const x = columnCreatedAt(a) ?? -Infinity;
+  const y = columnCreatedAt(b) ?? -Infinity;
+  if (x !== y) return x < y ? -1 : 1;
+  return naturalNameCompare(a?.name, b?.name);
+}
