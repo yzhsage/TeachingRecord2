@@ -189,3 +189,13 @@ export function compareAssessmentColumns(a, b) {
   if (x !== y) return x < y ? -1 : 1;
   return naturalNameCompare(a?.name, b?.name);
 }
+
+/** Who counted as a student of the class when an exam was held.
+    An exam is placed in time by its own date or, for a 段考 (no date), by the day
+    it was created. Students who joined later, or had already stopped, are left out.
+    When neither is known (older data) everyone on the list is counted and
+    `known` is false, so the screen can say "名單" instead of "當時". */
+export function enrolledForColumn(students, column) {
+  const when = columnSortDate(column);
+  return { when, known: Boolean(when), students: studentsEnrolledOnDate(students, when) };
+}

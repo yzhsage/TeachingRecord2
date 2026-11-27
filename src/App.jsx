@@ -14,7 +14,7 @@ import { cleanupOrphanStudentProfiles, loadStudentFirstKey, saveStudentFirstKey 
 import StudentOverview from "./StudentOverview.jsx";
 import { startPortalAutoPublish } from "./portalPublish";
 import { eventTypeMeta, eventDates, eventsOnDate, isContinuousEvent, normalizeEvent } from "./calendar";
-import { activeSubjectTab, assessmentCapacity, assessmentSubjectTabs, buildScoreDistribution, columnsOfSubject, compareAssessmentColumns, median, numericScore, scoreBand, scoreDelta, scorePercent, studentsEnrolledOnDate, updateAssessmentColumn } from "./assessment";
+import { activeSubjectTab, assessmentCapacity, assessmentSubjectTabs, buildScoreDistribution, columnsOfSubject, compareAssessmentColumns, enrolledForColumn, median, numericScore, scoreBand, scoreDelta, scorePercent, studentsEnrolledOnDate, updateAssessmentColumn } from "./assessment";
 import { ATTENDANCE_MODIFIER_STATUSES, ATTENDANCE_STATUSES, attendanceHasStatus, findAttendanceAnomalies, normalizeAttendanceStatus, serializeAttendanceStatus, summarizeAttendanceRecords, toggleAttendanceStatus, wholeDayAttendanceStatus } from "./attendance";
 import { DateField, TimeField } from "./DateTimeFields.jsx";
 import { normalizeVideoLink } from "./videoLink.js";
@@ -2236,13 +2236,17 @@ function AssessmentTab({ cls, storageKeyName, unitLabel, withSegment, withRank }
     .filter((s) => getMembership(s) !== "stopped" || hasAnyScoreEverywhere(s))
     .filter((s) => groupFilter === "all" || (studentDisplay(s, null, cls).group || "") === groupFilter);
 
-  // 每次評量的應計班級人數要以該評量日期判定，不能使用目前表格名單。
+  // 每次評量的應計班級人數要以評量當時判定，不能使用目前表格名單：
+  // 有日期的看該日期；段考沒有日期，看它建立的那一天。
   // joinDate／endDate 讓後來入班或已停班學生不會被錯算進歷史評量分母。
-  const assessmentColumns = filteredColumns.map((col) => ({
-    col,
-    enrolledStudents: studentsEnrolledOnDate(cls.students, withSegment ? col.date : "")
-      .filter((s) => groupFilter === "all" || (studentDisplay(s, null, cls).group || "") === groupFilter),
-  }));
+  const assessmentColumns = filteredColumns.map((col) => {
+    const cohort = enrolledForColumn(cls.students, col);
+    return {
+      col,
+      headcountKnown: cohort.known,
+      enrolledStudents: cohort.students.filter((s) => groupFilter === "all" || (studentDisplay(s, null, cls).group || "") === groupFilter),
+    };
+  });
   const pooled = [];
   assessmentColumns.forEach(({ col, enrolledStudents }) => {
     enrolledStudents.forEach((s) => {
@@ -2261,12 +2265,12 @@ function AssessmentTab({ cls, storageKeyName, unitLabel, withSegment, withRank }
   const passRate = pooled.length ? Math.round((passCount / pooled.length) * 1000) / 10 : null;
   const scoreDistribution = buildScoreDistribution(pooled);
 
-    const columnStats = assessmentColumns.map(({ col, enrolledStudents }) => {
+    const columnStats = assessmentColumns.map(({ col, enrolledStudents, headcountKnown }) => {
     const values = enrolledStudents
       .map((s) => (data.scores[col.id] || {})[s.id]?.score)
       .map(numericScore)
       .filter((value) => value !== null);
-    return { col, values, avg: mean(values), median: median(values), highest: values.length ? Math.max(...values) : null, lowest: values.length ? Math.min(...values) : null, count: values.length, enrolledCount: enrolledStudents.length };
+    return { col, values, avg: mean(values), median: median(values), highest: values.length ? Math.max(...values) : null, lowest: values.length ? Math.min(...values) : null, count: values.length, enrolledCount: enrolledStudents.length, headcountKnown };
   });
   const studentStatsBase = rosterStudents.map((s) => {
     const vals = assessmentColumns
@@ -2381,13 +2385,13 @@ function AssessmentTab({ cls, storageKeyName, unitLabel, withSegment, withRank }
           <div className="assessment-column-section">
             <div className="score-section-title">各次{unitLabel}比較</div>
             <div className="assessment-column-strip">
-              {columnStats.map(({ col, avg, median: columnMedian, highest, lowest, count, enrolledCount }) => {
+              {columnStats.map(({ col, avg, median: columnMedian, highest, lowest, count, enrolledCount, headcountKnown }) => {
                 const band = scoreBand(avg);
                 return (
                   <div className="assessment-column-card" key={col.id}>
                     <div className="assessment-column-card-top">
                       <div className="assessment-column-name">{col.name}</div>
-                      <span className="assessment-column-count">已填 {count} / 當時 {enrolledCount} 人</span>
+                      <span className="assessment-column-count" title={headcountKnown ? "以考試日期或建立當天，已入班且尚未停班的人數" : "這次考試沒有可判斷的時間，列出名單上全部的人"}>已填 {count} / {headcountKnown ? "當時" : "名單"} {enrolledCount} 人</span>
                     </div>
                     {withSegment && col.date && <div className="assessment-column-date">{fmtDateShort(col.date, { weekday: false })}</div>}
                     {withSegment && <div className="assessment-column-segment">{col.segment ? `範圍：${col.segment}` : "未填範圍"}</div>}
