@@ -2507,8 +2507,10 @@ function AssessmentTab({ cls, storageKeyName, unitLabel, withSegment, withRank }
                       const band = scoreBand(cell.score);
                       return (
                         <td key={col.id} className="matrix-cell">
-                          <input className={"matrix-input" + (band ? ` matrix-input-band-${band.key}` : "")} inputMode="decimal" value={cell.score ?? ""} onChange={(e) => setCell(col.id, s.id, "score", e.target.value)} placeholder="分數" aria-label={`${s.name} ${col.name}分數`} />
-                          {withRank && <input className="matrix-input matrix-input-sub" value={cell.rank ?? ""} onChange={(e) => setCell(col.id, s.id, "rank", e.target.value)} placeholder="班排/校排" aria-label={`${s.name} ${col.name}班排或校排`} />}
+                          <div className="matrix-cell-inputs">
+                            <input className={"matrix-input" + (band ? ` matrix-input-band-${band.key}` : "")} inputMode="decimal" value={cell.score ?? ""} onChange={(e) => setCell(col.id, s.id, "score", e.target.value)} placeholder="分數" aria-label={`${s.name} ${col.name}分數`} />
+                            {withRank && <input className="matrix-input matrix-input-sub" value={cell.rank ?? ""} onChange={(e) => setCell(col.id, s.id, "rank", e.target.value)} placeholder="班排/校排" aria-label={`${s.name} ${col.name}班排或校排`} />}
+                          </div>
                         </td>
                       );
                     })}
@@ -3519,7 +3521,12 @@ ${THEME_VARS_CSS}
 .matrix-input-band-fair { background: #FBF3DE; border-color: #EFDBA0; color: #8C6D2E; font-weight: 700; }
 .matrix-input-band-pass { background: #F3EEE3; border-color: #DCCCA8; color: #8C6D3F; font-weight: 700; }
 .matrix-input-band-below { background: #FBEAE9; border-color: #F0C6C3; color: #B23A34; font-weight: 700; }
-.matrix-input-sub { margin-top: 4px; font-size: 11px; color: var(--ink-soft); }
+.matrix-input-sub { margin-top: 0; width: 76px; font-size: 11px; color: var(--ink-soft); }
+/* the score box and the rank box of one cell: side by side with a gap when the column is wide enough,
+   one above the other when it is not, and never touching, so the focus ring cannot cover the neighbour */
+.matrix-cell-inputs { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; }
+.matrix-input:focus-visible { outline-offset: 1px; position: relative; z-index: 1; }
+@media (pointer: coarse) { .matrix-input-sub { width: 104px; } }
 
 @media (max-width: 720px) {
   .attendance-overview-heading, .attendance-section-heading { flex-direction: column; gap: 4px; }
