@@ -1233,11 +1233,12 @@ function CalendarEventsPanel({ date, events, onDelete, onEdit, knownSchools }) {
               return <CalendarEventForm key={event.id} date={date} initialEvent={event} knownSchools={knownSchools} onCancel={() => setEditingId(null)} onCreate={(updated) => { onEdit(event.id, updated); setEditingId(null); }} />;
             }
             return (
-              <div className="calendar-event-row" key={event.id} title={dates.length > 1 ? `共 ${dates.length} 天` : event.title}>
+              <div className={`calendar-event-row${event.note ? " has-note" : ""}`} key={event.id} title={dates.length > 1 ? `共 ${dates.length} 天` : event.title}>
                 <span className="event-dot event-dot-large" style={{ background: meta.color }} />
                 <div className="calendar-event-body">
                   <span className="calendar-event-name">{event.title}</span>
                   {schools.length > 0 && <span className="calendar-event-schools">{schools.join("、")}</span>}
+                  {event.note && <span className="calendar-event-note">{event.note}</span>}
                 </div>
                 {dates.length > 1 && <span className="calendar-event-duration">{dates.length}日</span>}
                 {!event.readOnly && <button type="button" className="btn-ghost btn-xs" onClick={() => setEditingId(event.id)}>編輯</button>}
@@ -3230,6 +3231,11 @@ ${THEME_VARS_CSS}
 .calendar-event-body { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
 .calendar-event-name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; font-weight: 700; }
 .calendar-event-schools { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--ink-soft); font-size: 11px; }
+.calendar-event-note { color: var(--ink-soft); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* a row with a note has two or three lines: align everything to the first line instead of the middle */
+.calendar-event-row.has-note { align-items: flex-start; }
+.calendar-event-row.has-note .event-dot-large { margin-top: 5px; }
+.calendar-event-row.has-note .calendar-event-duration { margin-top: 4px; }
 .calendar-event-form { margin-top: 10px; }
   .calendar-event-note-field { grid-column: 1 / -1; }
   .calendar-schools-field { min-width: 0; grid-column: 1 / -1; }
