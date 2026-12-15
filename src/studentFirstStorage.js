@@ -1,7 +1,7 @@
 import { ref, set, update } from "firebase/database";
 import { db } from "./firebase";
 import { readPath } from "./firebaseRead";
-import { applyClassList, classesPatch, membershipOf, studentMap, toClassIndex, toClassesRoot } from "./classSync.js";
+import { applyClassList, classesPatch, membershipOf, removeEnrollmentFromStudents, studentMap, toClassIndex, toClassesRoot } from "./classSync.js";
 import { assessmentForClass, assessmentRowsFor } from "./assessmentRows.js";
 
 const cache = new Map();
@@ -216,6 +216,36 @@ async function saveStudentsFromClasses(value, known) {
     const students = applyClassList(studentMap(clone(current)), value, known);
     return changedStudents(current, students);
   }, { fresh: true });
+}
+
+/** Remove one student's enrollment in `classId` from `/students`, and delete
+    the `/students/<id>` node if they have no other enrollments left. */
+export async function removeStudentEnrollmentFromStorage(studentId, classId) {
+  if (!studentId || !classId) return;
+  await patchRoot("students", (current) => {
+    const students = removeEnrollmentFromStudents(current, studentId, classId);
+    return changedStudents(current, students);
+  }, { fresh: true });
+  cache.delete("studentIndex");
+  notifySaved("studentIndex");
+}
+
+/** Permanently remove all attendance, journal, assessment, and fee rows
+    belonging to a deleted class without affecting other classes. */
+export async function deleteClassRecordsFromStorage(classId) {
+  if (!classId) return;
+  const belongs = (record) => record?.classId === classId;
+  await Promise.all([
+    patchRoot("attendance", (all) => diffRows(all, {}, belongs), { fresh: true }),
+    patchRoot("attendanceJournal", (all) => diffRows(all, {}, belongs), { fresh: true }),
+    patchRoot("assessments", (all) => diffRows(all, {}, belongs), { fresh: true }),
+    patchRoot("assessmentColumns", (all) => diffRows(all, {}, belongs), { fresh: true }),
+    patchRoot("fees", (all) => diffRows(all, {}, belongs), { fresh: true }),
+  ]);
+  for (const prefix of ["attendance", "quiz", "exam", "fee"]) {
+    cache.delete(`${prefix}:${classId}`);
+  }
+  notifySaved(`attendance:${classId}`);
 }
 
 /** Remove stale student-first profiles left by older delete code. This does

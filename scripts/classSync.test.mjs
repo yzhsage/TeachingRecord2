@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { applyClassList, classesPatch, membershipOf, toClassesRoot } from "../src/classSync.js";
+import { applyClassList, classesPatch, membershipOf, mergeClassLists, removeEnrollmentFromStudents, toClassesRoot } from "../src/classSync.js";
 
 const roster = (id, name = id) => ({ id, name, membership: "active" });
 const cls = (id, students = []) => ({ id, name: `班${id}`, subject: "數學", grade: "國二", students });
@@ -107,4 +107,26 @@ test("saving an unchanged roster writes no 試聽 flags (no churn for existing s
   const { students } = saveAndReload([cls("c1", [{ id: "s1", name: "甲" }])]);
   const enrollment = Object.values(students.s1.enrollments)[0];
   assert.equal("forceTrial" in enrollment || "forceActive" in enrollment, false);
+});
+
+test("mergeClassLists overwrites matching class ids while keeping untouched classes", () => {
+  const merged = mergeClassLists(
+    [cls("c1"), cls("c2")],
+    [{ ...cls("c1"), name: "新名稱" }, cls("c3")],
+  );
+  assert.deepEqual(merged.map((item) => [item.id, item.name]), [
+    ["c1", "新名稱"],
+    ["c2", "班c2"],
+    ["c3", "班c3"],
+  ]);
+});
+
+test("removeEnrollmentFromStudents removes one enrollment and deletes orphan student profiles", () => {
+  const before = studentsFor([cls("c1", [roster("s1"), roster("s2")]), cls("c2", [roster("s1")])]);
+  const afterOne = removeEnrollmentFromStudents(before, "s1", "c1");
+  assert.deepEqual(Object.values(afterOne.s1.enrollments).map((item) => item.classId), ["c2"]);
+  assert.ok(afterOne.s2);
+  const afterLast = removeEnrollmentFromStudents(afterOne, "s1", "c2");
+  assert.equal(afterLast.s1, undefined);
+  assert.ok(afterLast.s2);
 });

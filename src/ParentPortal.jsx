@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { get, ref, runTransaction, update } from "firebase/database";
 import { signOut } from "firebase/auth";
 import { auth, db } from "./firebase";
@@ -88,13 +88,18 @@ export default function ParentPortal({ user }) {
   const [entries, setEntries] = useState({}); // id -> { data, error }
   const [activeId, setActiveId] = useState("");
   const [adding, setAdding] = useState(false);
+  const loadSeq = useRef(0);
 
-  async function load(preferId) {
-    setState({ status: "loading", error: "" });
+  async function load(preferId, { silent = false } = {}) {
+    const seq = ++loadSeq.current;
+    if (!silent) {
+      setState((current) => (current.status === "ready" ? { ...current, error: "" } : { status: "loading", error: "" }));
+    }
     try {
       const account = await readPath(`portalAccounts/${user.uid}`, "帳戶資料");
       const ids = accountStudentIds(account);
       const results = await Promise.allSettled(ids.map((id) => readPath(`portalStudentData/${id}`, "學習紀錄")));
+      if (seq !== loadSeq.current) return;
       const next = {};
       ids.forEach((id, index) => {
         const result = results[index];
@@ -106,16 +111,18 @@ export default function ParentPortal({ user }) {
       setActiveId((current) => [preferId, current].find((id) => id && ids.includes(id)) || ids.find((id) => next[id]?.data) || ids[0] || "");
       setState({ status: "ready", error: "" });
     } catch (err) {
-      setState({ status: "error", error: isPermission(err) ? "沒有讀取權限" : "網路不穩或連線還沒準備好" });
+      if (seq !== loadSeq.current) return;
+      if (!silent) setState({ status: "error", error: isPermission(err) ? "沒有讀取權限" : "網路不穩或連線還沒準備好" });
     }
   }
 
   useEffect(() => { load(); }, [user.uid]);
 
   useEffect(() => {
-    const timer = setInterval(() => load(activeId), 30000);
+    if (adding || !studentIds.length) return undefined;
+    const timer = setInterval(() => load(activeId, { silent: true }), 30000);
     return () => clearInterval(timer);
-  }, [user.uid, activeId]);
+  }, [user.uid, activeId, adding, studentIds.length]);
 
   if (state.status === "loading") return <div className="portal-shell"><div className="portal-loading">載入中…</div><style>{PORTAL_CSS}</style></div>;
   if (state.status === "error") {

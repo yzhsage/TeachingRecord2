@@ -169,3 +169,31 @@ export function applyClassList(current, classList, known) {
   }
   return students;
 }
+
+/** Merge imported classes into an existing list by class id. Existing classes
+    whose id is not in `imported` are preserved untouched. */
+export function mergeClassLists(existing, imported) {
+  const map = new Map();
+  for (const cls of Array.isArray(existing) ? existing : []) {
+    if (cls?.id) map.set(cls.id, cls);
+  }
+  for (const cls of Array.isArray(imported) ? imported : []) {
+    if (cls?.id) map.set(cls.id, cls);
+  }
+  return Array.from(map.values());
+}
+
+/** Return a copy of `/students` with one student's enrollment in `classId`
+    removed, deleting the student profile altogether when no enrollment remains. */
+export function removeEnrollmentFromStudents(current, studentId, classId) {
+  const students = studentMap(JSON.parse(JSON.stringify(current || {})));
+  const student = students[studentId];
+  if (!student || !classId) return students;
+  const enrollments = { ...(student.enrollments || {}) };
+  for (const [enrollmentId, enrollment] of Object.entries(enrollments)) {
+    if (enrollment?.classId === classId) delete enrollments[enrollmentId];
+  }
+  if (Object.keys(enrollments).length === 0) delete students[studentId];
+  else students[studentId] = { ...student, enrollments };
+  return students;
+}

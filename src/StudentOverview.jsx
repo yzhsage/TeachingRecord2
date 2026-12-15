@@ -180,9 +180,9 @@ export default function StudentOverview() {
       return;
     }
     const existingStudentIds = new Set(Object.values(portal.invites || {}).filter((invite) => invite?.studentId && invite.revoked !== true && !invite.claimedBy).map((invite) => invite.studentId));
-    const pending = rows.filter((row) => !existingStudentIds.has(row.id));
+    const pending = rows.filter((row) => !row.stopped && !existingStudentIds.has(row.id));
     if (!pending.length) {
-      if (!silent) setBulkCodeMessage("每位學生都已有認證碼。");
+      if (!silent) setBulkCodeMessage("每位在學學生都已有認證碼。");
       return;
     }
     setBulkCodeBusy(true); if (!silent) setBulkCodeMessage(`建立 ${pending.length} 位學生的認證碼中…`);
@@ -237,7 +237,7 @@ export default function StudentOverview() {
   const selected = rows.find((row) => row.id === selectedId) || null;
 
   const autoCodeRun = useRef("");
-  const studentSignature = rows.map((row) => row.id).sort().join(",");
+  const studentSignature = rows.filter((row) => !row.stopped).map((row) => row.id).sort().join(",");
   useEffect(() => {
     if (records.status !== "ready" || !portalLoaded || portal.error || !studentSignature || autoCodeRun.current === studentSignature) return;
     autoCodeRun.current = studentSignature;
@@ -299,7 +299,7 @@ export default function StudentOverview() {
           <h2 className="so-title">學生總覽</h2>
           <div className="so-subtitle">在學 {rows.filter((row) => !row.stopped).length} 人{rows.some((row) => row.stopped) ? `，已停課 ${rows.filter((row) => row.stopped).length} 人` : ""}</div>
         </div>
-        <div className="so-head-actions"><button type="button" className="btn-primary" disabled={bulkCodeBusy || !!portal.error} onClick={createMissingInvites}>{bulkCodeBusy ? "自動建立中…" : "自動建立全部認證碼"}</button><button type="button" className="btn-ghost" disabled={records.status === "refreshing"} onClick={() => load(true)}>{records.status === "refreshing" ? "讀取中…" : "重新讀取"}</button></div>
+        <div className="so-head-actions"><button type="button" className="btn-primary" disabled={bulkCodeBusy || !!portal.error} onClick={() => createMissingInvites(false)}>{bulkCodeBusy ? "自動建立中…" : "自動建立全部認證碼"}</button><button type="button" className="btn-ghost" disabled={records.status === "refreshing"} onClick={() => load(true)}>{records.status === "refreshing" ? "讀取中…" : "重新讀取"}</button></div>
       </div>
       <PublishStatusLine />
       {bulkCodeMessage && <div className="so-note" role="status">{bulkCodeMessage}</div>}

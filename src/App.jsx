@@ -10,7 +10,8 @@ import {
 import _ from "lodash";
 import { signOut } from "firebase/auth";
 import { db, auth } from "./firebase";
-import { cleanupOrphanStudentProfiles, loadStudentFirstKey, saveStudentFirstKey } from "./studentFirstStorage";
+import { cleanupOrphanStudentProfiles, deleteClassRecordsFromStorage, loadStudentFirstKey, removeStudentEnrollmentFromStorage, saveStudentFirstKey } from "./studentFirstStorage";
+import { mergeClassLists } from "./classSync.js";
 import StudentOverview from "./StudentOverview.jsx";
 import { startPortalAutoPublish } from "./portalPublish";
 import { eventTypeMeta, eventDates, eventsOnDate, isContinuousEvent, normalizeEvent } from "./calendar";
@@ -422,6 +423,8 @@ function useCachedStore(key, fallback) {
   return [value, update, ready];
 }
 
+const dirtySaveKeys = new Set();
+
 /* Robust debounced save: compares content, not a "first run" flag,
    so it survives React StrictMode's double-invoked effects without
    re-saving or clobbering data. */
@@ -446,13 +449,15 @@ function useDebouncedSave(value, key, ready, delay = 700) {
     }
     if (_.isEqual(value, lastSaved.current) && retryToken === 0) return;
     setStatus("saving");
+    dirtySaveKeys.add(key);
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(async () => {
+      timer.current = null;
       const attempt = ++saveAttempt.current;
       const ok = await saveKey(key, value);
-      timer.current = null;
       if (attempt !== saveAttempt.current) return;
       if (ok) {
+        dirtySaveKeys.delete(key);
         lastSaved.current = value;
         setStatus("saved");
       } else {
@@ -473,7 +478,13 @@ function useDebouncedSave(value, key, ready, delay = 700) {
     return () => {
       if (timer.current) {
         clearTimeout(timer.current);
-        saveKey(latestKey.current, latestValue.current);
+        timer.current = null;
+        const flushingKey = latestKey.current;
+        saveKey(flushingKey, latestValue.current).finally(() => {
+          dirtySaveKeys.delete(flushingKey);
+        });
+      } else {
+        dirtySaveKeys.delete(latestKey.current);
       }
     };
   }, []);
@@ -595,6 +606,16 @@ export default function App() {
   const classIdxSave = useDebouncedSave(classes, "classIndex", ready);
   useDebouncedSave(studentIndex, "studentIndex", studentIndexReady);
 
+  useEffect(() => {
+    const onBeforeUnload = (event) => {
+      if (dirtySaveKeys.size === 0 && pendingStudentFirstSaves.size === 0) return;
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, []);
+
   // Keeps what families see up to date after every save (no 同步 button).
   useEffect(() => {
     if (!ready) return undefined;
@@ -623,15 +644,18 @@ export default function App() {
   function addClass(newCls) {
     setClasses((prev) => (prev.some((c) => c.id === newCls.id) ? prev : [...prev, newCls]));
   }
-  function deleteClass(id) {
-    setClasses((prev) => prev.filter((c) => c.id !== id));
-  }
-  function importClasses(imported) {
-    setClasses((prev) => {
-      const map = new Map(prev.map((c) => [c.id, c]));
-      imported.forEach((c) => map.set(c.id, c));
-      return Array.from(map.values());
-    });
+  async function deleteClass(id) {
+    try {
+      await deleteClassRecordsFromStorage(id);
+      for (const prefix of ["attendance", "quiz", "exam", "fee"]) {
+        memoryCache.delete(`${prefix}:${id}`);
+      }
+      setClasses((prev) => prev.filter((c) => c.id !== id));
+      setToast("已永久刪除班級及其所有紀錄。");
+    } catch (error) {
+      console.error("class delete failed", id, error);
+      setToast("刪除班級紀錄失敗，請確認網路後再試。");
+    }
   }
   async function purgeStudentRecords(classId, studentId, hasFee) {
     const getCachedOrLoad = async (key, fallback) => (memoryCache.has(key) ? memoryCache.get(key) : loadKey(key, fallback));
@@ -640,7 +664,7 @@ export default function App() {
         getCachedOrLoad(`attendance:${classId}`, {}),
         getCachedOrLoad(`quiz:${classId}`, { columns: [], scores: {} }),
         getCachedOrLoad(`exam:${classId}`, { columns: [], scores: {} }),
-        hasFee ? getCachedOrLoad(`fee:${classId}`, { charges: [] }) : Promise.resolve({ charges: [] }),
+        getCachedOrLoad(`fee:${classId}`, { charges: [] }),
       ]);
       const cleaned = removeStudentFromRecords(studentId, { attendance, quiz, exam, fee });
       const nextStudentIndex = removeStudentFromStudentIndex(studentIndex, studentId, classId);
@@ -656,6 +680,8 @@ export default function App() {
         setToast("永久清除未完成，部分資料未刪除。請確認網路後再試一次。");
         return false;
       }
+      await removeStudentEnrollmentFromStorage(studentId, classId);
+      memoryCache.set("studentIndex", nextStudentIndex);
       setStudentIndex(nextStudentIndex);
       setToast("已永久清除這位學生在本班的資料。");
       return true;
@@ -782,13 +808,21 @@ export default function App() {
         return false;
       }
       const importedClasses = dedupeById(bundle.classIndex);
+      const mergedClasses = dedupeById(mergeClassLists(classes, importedClasses));
       const importedStudentIndex = validateStudentIndex(bundle.studentIndex) ? bundle.studentIndex : mergeStudentIndex({}, importedClasses);
+      const mergedStudentIndex = mergeStudentIndex({ ...(isRecord(studentIndex) ? studentIndex : {}), ...importedStudentIndex }, mergedClasses);
       const importedEvents = Array.isArray(bundle.calendarEvents)
         ? bundle.calendarEvents.map(normalizeEvent).filter(Boolean).filter((event) => !event.readOnly)
         : null;
+      let mergedEvents = null;
+      if (importedEvents) {
+        const eventMap = new Map((calendarEvents || []).map((event) => [event.id, event]));
+        importedEvents.forEach((event) => eventMap.set(event.id, event));
+        mergedEvents = Array.from(eventMap.values());
+      }
       const writes = [
-        saveKey("classIndex", importedClasses),
-        saveKey("studentIndex", importedStudentIndex),
+        saveKey("classIndex", mergedClasses),
+        saveKey("studentIndex", mergedStudentIndex),
       ];
       for (const c of importedClasses) {
         const rec = bundle.records[c.id];
@@ -799,13 +833,17 @@ export default function App() {
           writes.push(saveKey(key, value));
         }
       }
-      if (importedEvents) {
-        writes.push(saveKey("calendar:events", importedEvents));
+      if (mergedEvents) {
+        writes.push(saveKey("calendar:events", mergedEvents));
       }
-      await Promise.all(writes);
-      if (importedEvents) setCalendarEvents(importedEvents);
-      setStudentIndex(importedStudentIndex);
-      importClasses(importedClasses);
+      const results = await Promise.all(writes);
+      if (results.some((ok) => !ok)) {
+        setToast("部分備份資料寫入失敗，請確認網路後再試一次。");
+        return false;
+      }
+      if (mergedEvents) setCalendarEvents(mergedEvents);
+      setStudentIndex(mergedStudentIndex);
+      setClasses(mergedClasses);
       setToast(`已從備份還原 ${importedClasses.length} 個班級${importedEvents ? `與 ${importedEvents.length} 個行事曆事件` : ""}。`);
       return true;
     } catch (e) {
@@ -1630,10 +1668,39 @@ function AttendanceTab({ cls, date, setDate, onUpdateClass, studentIndex }) {
   const saveState = useDebouncedSave(data, storageKeyName, ready);
 
   const dayData = { note: "", content: "", records: {}, ...(data[date] || {}) };
+  const journalTimer = useRef(null);
+  const pendingJournalRef = useRef(null);
+
+  function commitJournalValues(targetDate, fields) {
+    if (!targetDate || !fields || !Object.keys(fields).length) return;
+    setData((prev) => {
+      const currentDay = { note: "", content: "", records: {}, ...(prev[targetDate] || {}) };
+      const nextDay = { ...currentDay, ...fields };
+      const next = { ...prev };
+      if (!nextDay.note && !nextDay.content && !nextDay.videoUrl && Object.keys(nextDay.records || {}).length === 0) {
+        delete next[targetDate];
+      } else {
+        next[targetDate] = nextDay;
+      }
+      return next;
+    });
+  }
+
+  function flushPendingJournal() {
+    if (journalTimer.current) {
+      clearTimeout(journalTimer.current);
+      journalTimer.current = null;
+    }
+    const pending = pendingJournalRef.current;
+    pendingJournalRef.current = null;
+    if (pending) commitJournalValues(pending.date, pending.fields);
+  }
+
   useEffect(() => {
     setJournalDraft({ content: dayData.content || "", note: dayData.note || "", videoUrl: dayData.videoUrl || "" });
     setVideoLinkError("");
     setVideoSaveWatch(false);
+    return () => { flushPendingJournal(); };
     // 只在切換日期或初次載入時同步，避免每次輸入都被資料狀態覆蓋。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [date, ready]);
@@ -1698,6 +1765,14 @@ function AttendanceTab({ cls, date, setDate, onUpdateClass, studentIndex }) {
     const timer = setTimeout(() => setVideoSaveWatch(false), 4000);
     return () => clearTimeout(timer);
   }, [videoSaveWatch, saveState.status]);
+  function handleJournalTextChange(field, nextValue) {
+    setJournalDraft((draft) => ({ ...draft, [field]: nextValue }));
+    const prevPending = pendingJournalRef.current;
+    const fields = prevPending && prevPending.date === date ? { ...prevPending.fields, [field]: nextValue } : { [field]: nextValue };
+    pendingJournalRef.current = { date, fields };
+    if (journalTimer.current) clearTimeout(journalTimer.current);
+    journalTimer.current = setTimeout(() => { flushPendingJournal(); }, 350);
+  }
   function saveJournalField(field) {
     let value = journalDraft[field] || "";
     if (field === "videoUrl") {
@@ -1707,8 +1782,19 @@ function AttendanceTab({ cls, date, setDate, onUpdateClass, studentIndex }) {
       value = check.url;
       if (value !== journalDraft.videoUrl) setJournalDraft((draft) => ({ ...draft, videoUrl: value }));
       if (value !== (dayData.videoUrl || "")) setVideoSaveWatch(true);
+      commitJournalValues(date, { videoUrl: value });
+      return;
     }
-    setDay((d) => ({ ...d, [field]: value }));
+    if (pendingJournalRef.current?.date === date) {
+      const rest = { ...pendingJournalRef.current.fields };
+      delete rest[field];
+      pendingJournalRef.current = Object.keys(rest).length ? { date, fields: rest } : null;
+      if (!pendingJournalRef.current && journalTimer.current) {
+        clearTimeout(journalTimer.current);
+        journalTimer.current = null;
+      }
+    }
+    commitJournalValues(date, { [field]: value });
   }
   function confirmCancel() {
     onUpdateClass((c) => {
@@ -1818,12 +1904,12 @@ function AttendanceTab({ cls, date, setDate, onUpdateClass, studentIndex }) {
           )}
 
           <label className="field" style={{ marginTop: 10 }}>
-            <span>教學日誌（離開欄位後儲存）</span>
-            <textarea className="journal-textarea" value={journalDraft.content} onChange={(e) => setJournalDraft((draft) => ({ ...draft, content: e.target.value }))} onBlur={() => saveJournalField("content")} placeholder="例：CH2 2-1～2-2、講義 p12-15…" rows={2} />
+            <span>教學日誌（自動儲存）</span>
+            <textarea className="journal-textarea" value={journalDraft.content} onChange={(e) => handleJournalTextChange("content", e.target.value)} onBlur={() => saveJournalField("content")} placeholder="例：CH2 2-1～2-2、講義 p12-15…" rows={2} />
           </label>
           <label className="field" style={{ marginTop: 8 }}>
             <span>當日備註</span>
-            <input value={journalDraft.note} onChange={(e) => setJournalDraft((draft) => ({ ...draft, note: e.target.value }))} onBlur={() => saveJournalField("note")} placeholder="例：颱風停課、教室異動…" />
+            <input value={journalDraft.note} onChange={(e) => handleJournalTextChange("note", e.target.value)} onBlur={() => saveJournalField("note")} placeholder="例：颱風停課、教室異動…" />
           </label>
           <label className="field" style={{ marginTop: 8 }}>
             <span>當日錄影連結（選填）{videoSaveWatch && <> <SaveIndicator status={saveState.status} onRetry={saveState.retry} /></>}</span>
@@ -2030,6 +2116,10 @@ function AttendanceOverview({ cls, data, studentIndex, onJump, onUpdateRecord })
       {visibleRows.length > 0 && (
         <div className="attendance-section-card attendance-matrix-card">
           <div className="attendance-section-heading"><div><div className="score-section-title">出缺勤表</div><span className="section-hint">點選格子可修改或清除</span></div><span className="section-hint">{visibleRows.length} 天</span></div>
+          {Object.values(data.scores || {}).some((colScores) => Object.values(colScores || {}).some((cell) => !isNonNegativeNumber(cell?.score))) && (
+            <div className="field-error" role="alert" style={{ marginTop: 10 }}>部分分數格式不正確（請輸入 0 以上的數字），修正後會自動儲存。</div>
+          )}
+
           <div className="matrix-scroll">
             <table className="matrix attendance-matrix">
               <thead><tr><th className="matrix-corner">日期</th>{displayStudents.map((student) => <th key={student.id} className="matrix-col-head"><div className="matrix-col-name">{student.name}</div><div className="matrix-col-school">{formatStudentSchoolGroup(student) || "未填學校"}</div></th>)}</tr></thead>
@@ -2462,6 +2552,10 @@ function AssessmentTab({ cls, storageKeyName, unitLabel, withSegment, withRank }
             </ResponsiveContainer>
           </div>
 
+          {Object.values(data.scores || {}).some((colScores) => Object.values(colScores || {}).some((cell) => !isNonNegativeNumber(cell?.score))) && (
+            <div className="field-error" role="alert" style={{ marginTop: 10 }}>部分分數格式不正確（請輸入 0 以上的數字），修正後會自動儲存。</div>
+          )}
+
           <div className="matrix-scroll">
             <table className="matrix">
               <thead>
@@ -2505,11 +2599,12 @@ function AssessmentTab({ cls, storageKeyName, unitLabel, withSegment, withRank }
                     <td className="matrix-row-head">{s.name}{s.group && <small className="student-group-tag">{s.group}</small>}</td>
                     {filteredColumns.map((col) => {
                       const cell = (data.scores[col.id] || {})[s.id] || {};
-                      const band = scoreBand(cell.score);
+                      const scoreInvalid = !isNonNegativeNumber(cell.score);
+                      const band = scoreInvalid ? null : scoreBand(cell.score);
                       return (
                         <td key={col.id} className="matrix-cell">
                           <div className="matrix-cell-inputs">
-                            <input className={"matrix-input" + (band ? ` matrix-input-band-${band.key}` : "")} inputMode="decimal" value={cell.score ?? ""} onChange={(e) => setCell(col.id, s.id, "score", e.target.value)} placeholder="分數" aria-label={`${s.name} ${col.name}分數`} />
+                            <input className={"matrix-input" + (scoreInvalid ? " is-invalid" : band ? ` matrix-input-band-${band.key}` : "")} inputMode="decimal" value={cell.score ?? ""} onChange={(e) => setCell(col.id, s.id, "score", e.target.value)} placeholder="分數" aria-label={`${s.name} ${col.name}分數`} aria-invalid={scoreInvalid || undefined} title={scoreInvalid ? "請輸入 0 以上的數字" : undefined} />
                             {withRank && <input className="matrix-input matrix-input-sub" value={cell.rank ?? ""} onChange={(e) => setCell(col.id, s.id, "rank", e.target.value)} placeholder="班排/校排" aria-label={`${s.name} ${col.name}班排或校排`} />}
                           </div>
                         </td>
@@ -2692,6 +2787,13 @@ function NewChargeForm({ students, onCancel, onCreate }) {
   const [discount, setDiscount] = useState("");
   const [givenDate, setGivenDate] = useState("");
   const total = num(tuition) + num(materials) - num(discount);
+  const validationError = !studentId
+    ? "目前沒有可建立收費的在學學生。"
+    : periodStart && periodEnd && periodEnd < periodStart
+      ? "收費區間結束日不能早於起始日。"
+      : !isNonNegativeNumber(tuition) || !isNonNegativeNumber(materials) || !isNonNegativeNumber(discount)
+        ? "金額、教材費與折扣必須為 0 以上的數字。"
+        : "";
 
   return (
     <div className="form-card" style={{ marginTop: 10 }}>
@@ -2709,9 +2811,10 @@ function NewChargeForm({ students, onCancel, onCreate }) {
         <label className="field"><span>折扣</span><input inputMode="numeric" value={discount} onChange={(e) => setDiscount(e.target.value)} placeholder="0" /></label>
         <div className="field"><span>總金額</span><div className="computed-total">{total}</div></div>
       </div>
+      {validationError && <div className="field-error" role="alert" style={{ marginTop: 8 }}>{validationError}</div>}
       <div className="form-actions">
         <button className="btn-ghost" onClick={onCancel}>取消</button>
-        <button className="btn-primary" onClick={() => onCreate({ studentId, periodStart, periodEnd, tuition, materials, discount, givenDate })}>新增</button>
+        <button className="btn-primary" disabled={Boolean(validationError)} onClick={() => { if (!validationError) onCreate({ studentId, periodStart, periodEnd, tuition, materials, discount, givenDate }); }}>新增</button>
       </div>
     </div>
   );
@@ -2726,7 +2829,7 @@ function RosterTab({ cls, knownSchools, studentIndex, onUpdateClass, onPurgeStud
     <div>
       <ClassInfoEditor cls={cls} onUpdateClass={onUpdateClass} />
       <OrphanRecovery cls={cls} onUpdateClass={onUpdateClass} onPurgeStudent={onPurgeStudent} />
-      <StudentEditor cls={cls} knownSchools={knownSchools} studentIndex={studentIndex} onUpdateClass={onUpdateClass} />
+      <StudentEditor cls={cls} knownSchools={knownSchools} studentIndex={studentIndex} onUpdateClass={onUpdateClass} onPurgeStudent={onPurgeStudent} />
       <SubjectEditor cls={cls} onUpdateClass={onUpdateClass} />
       <ScheduleEditor cls={cls} onUpdateClass={onUpdateClass} />
       <OverrideList cls={cls} onUpdateClass={onUpdateClass} />
@@ -2854,15 +2957,36 @@ function ClassInfoEditor({ cls, onUpdateClass }) {
   const [name, setName] = useState(cls.name);
   const [subject, setSubject] = useState(cls.subject);
   const [grade, setGrade] = useState(cls.grade);
+  const draftRef = useRef({ name: cls.name, subject: cls.subject, grade: cls.grade, dirty: false });
+  const timerRef = useRef(null);
 
   useEffect(() => {
     setName(cls.name);
     setSubject(cls.subject);
     setGrade(cls.grade);
+    draftRef.current = { name: cls.name, subject: cls.subject, grade: cls.grade, dirty: false };
   }, [cls.id]);
 
-  function save() {
-    onUpdateClass((c) => ({ ...c, name: name.trim() || c.name, subject: subject.trim(), grade: grade.trim() }));
+  function flushSave() {
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    if (!draftRef.current.dirty) return;
+    draftRef.current.dirty = false;
+    const { name: nextName, subject: nextSubject, grade: nextGrade } = draftRef.current;
+    onUpdateClass((c) => ({ ...c, name: nextName.trim() || c.name, subject: nextSubject.trim(), grade: nextGrade.trim() }));
+  }
+
+  useEffect(() => () => flushSave(), []);
+
+  function updateField(field, value) {
+    if (field === "name") setName(value);
+    else if (field === "subject") setSubject(value);
+    else if (field === "grade") setGrade(value);
+    draftRef.current = { ...draftRef.current, [field]: value, dirty: true };
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(flushSave, 350);
   }
 
   return (
@@ -2870,9 +2994,9 @@ function ClassInfoEditor({ cls, onUpdateClass }) {
       <div className="panel-title"><Pencil size={15} /> 班級資訊</div>
       <div className="section-hint" style={{ marginBottom: 8 }}>班級名稱可直接修改（如升學年），歷史紀錄不受影響。</div>
       <div className="form-grid">
-        <label className="field"><span>班級名稱</span><input value={name} onChange={(e) => setName(e.target.value)} onBlur={save} /></label>
-        <label className="field"><span>科目</span><input value={subject} onChange={(e) => setSubject(e.target.value)} onBlur={save} /></label>
-        <label className="field"><span>年級</span><input value={grade} onChange={(e) => setGrade(e.target.value)} onBlur={save} /></label>
+        <label className="field"><span>班級名稱</span><input value={name} onChange={(e) => updateField("name", e.target.value)} onBlur={flushSave} /></label>
+        <label className="field"><span>科目</span><input value={subject} onChange={(e) => updateField("subject", e.target.value)} onBlur={flushSave} /></label>
+        <label className="field"><span>年級</span><input value={grade} onChange={(e) => updateField("grade", e.target.value)} onBlur={flushSave} /></label>
       </div>
     </div>
   );
@@ -2908,11 +3032,12 @@ function SchoolField({ value, onChange, knownSchools }) {
   );
 }
 
-function StudentEditor({ cls, knownSchools, studentIndex, onUpdateClass }) {
+function StudentEditor({ cls, knownSchools, studentIndex, onUpdateClass, onPurgeStudent }) {
   const [name, setName] = useState("");
   const [school, setSchool] = useState("");
   const [group, setGroup] = useState("");
   const [isNewStudent, setIsNewStudent] = useState(true);
+  const [purgingId, setPurgingId] = useState(null);
   const [attendance] = useCachedStore(`attendance:${cls.id}`, {});
 
   const today = todayStr();
@@ -2942,8 +3067,14 @@ function StudentEditor({ cls, knownSchools, studentIndex, onUpdateClass }) {
       students: c.students.map((s) => (s.id === id ? toggleTrial(s, current) : s)),
     }));
   }
-  function removePermanently(id) {
-    onUpdateClass((c) => ({ ...c, students: c.students.filter((s) => s.id !== id) }));
+  async function removePermanently(id) {
+    if (purgingId) return;
+    setPurgingId(id);
+    const ok = await onPurgeStudent(id);
+    setPurgingId(null);
+    if (ok) {
+      onUpdateClass((c) => ({ ...c, students: c.students.filter((s) => s.id !== id) }));
+    }
   }
   function edit(id, field, value) {
     onUpdateClass((c) => ({ ...c, students: c.students.map((s) => (s.id === id ? { ...s, [field]: value } : s)) }));
@@ -3007,7 +3138,7 @@ function StudentEditor({ cls, knownSchools, studentIndex, onUpdateClass }) {
                   <span className="student-inactive-date">{s.endDate ? `停班於 ${fmtDate(s.endDate, { weekday: false })}` : ""}</span>
                   <button className="btn-primary btn-xs" title="清除停班日期（誤按時使用）" onClick={() => cancelStop(s.id)}>撤銷停班</button>
                   <button className="btn-ghost btn-xs" title="從今天起復課" onClick={() => reactivate(s.id)}>今天復課</button>
-                  <ConfirmDelete label={`永久刪除${displayStudent.name}的所有資料？`} onConfirm={() => removePermanently(s.id)} />
+                  <ConfirmDelete buttonLabel={purgingId === s.id ? "刪除中…" : undefined} label={`永久刪除${displayStudent.name}在本班的所有資料？`} onConfirm={() => removePermanently(s.id)} />
                 </div>
               </div>
             );
@@ -3532,6 +3663,7 @@ ${THEME_VARS_CSS}
    one above the other when it is not, and never touching, so the focus ring cannot cover the neighbour */
 .matrix-cell-inputs { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; }
 .matrix-input:focus-visible { outline-offset: 1px; position: relative; z-index: 1; }
+.matrix-input.is-invalid { border-color: var(--danger); background: var(--danger-soft); color: var(--danger); }
 @media (pointer: coarse) { .matrix-input-sub { width: 104px; } }
 
 @media (max-width: 720px) {
