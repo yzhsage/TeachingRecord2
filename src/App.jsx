@@ -7,7 +7,6 @@ import {
 import {
   LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer
 } from "recharts";
-import _ from "lodash";
 import { signOut } from "firebase/auth";
 import { db, auth } from "./firebase";
 import { cleanupOrphanStudentProfiles, deleteClassRecordsFromStorage, loadStudentFirstKey, removeStudentEnrollmentFromStorage, saveStudentFirstKey } from "./studentFirstStorage";
@@ -19,7 +18,8 @@ import { activeSubjectTab, assessmentCapacity, assessmentSubjectTabs, buildScore
 import { ATTENDANCE_MODIFIER_STATUSES, ATTENDANCE_STATUSES, attendanceHasStatus, findAttendanceAnomalies, normalizeAttendanceStatus, serializeAttendanceStatus, summarizeAttendanceRecords, toggleAttendanceStatus, wholeDayAttendanceStatus } from "./attendance";
 import { DateField, TimeField } from "./DateTimeFields.jsx";
 import { normalizeVideoLink } from "./videoLink.js";
-import { FONT_IMPORT_CSS, THEME_VARS_CSS, THEME_COMPONENTS_CSS, STATUS_STYLE, CHART_THEME } from "./theme.js";
+import { STATUS_STYLE, CHART_THEME } from "./theme.js";
+import "./app.css";
 import { WEEKDAYS as WEEKDAY_FULL, fmtDate, fmtDateShort, fmtDateRange, fmtTimeRange, ruleWeekLabel, twoCalendarMonthsAgo, weekdayLabel } from "./dateFormat.js";
 import { formatStudentSchoolGroup, isStudentStoppedOnDate, membershipAtDate, mergeStudentIndex, removeStudentFromRecords, removeStudentFromStudentIndex, studentDisplay, toggleTrial, validateStudentIndex } from "./students";
 
@@ -424,6 +424,58 @@ function useCachedStore(key, fallback) {
 }
 
 const dirtySaveKeys = new Set();
+const saveStatusMap = new Map();
+const saveStatusListeners = new Set();
+
+function notifySaveStatus() {
+  saveStatusListeners.forEach((fn) => fn());
+}
+
+function reportSaveStatus(key, status, retry) {
+  if (!status || status === "idle") saveStatusMap.delete(key);
+  else saveStatusMap.set(key, { status, retry });
+  notifySaveStatus();
+}
+
+function useGlobalSaveStatus() {
+  const [, force] = useState(0);
+  useEffect(() => {
+    const fn = () => force((n) => n + 1);
+    saveStatusListeners.add(fn);
+    return () => { saveStatusListeners.delete(fn); };
+  }, []);
+  const entries = Array.from(saveStatusMap.values());
+  if (entries.some((entry) => entry.status === "error")) {
+    return {
+      status: "error",
+      retry: () => entries.filter((entry) => entry.status === "error").forEach((entry) => entry.retry?.()),
+    };
+  }
+  if (entries.some((entry) => entry.status === "saving")) return { status: "saving", retry: () => {} };
+  if (entries.some((entry) => entry.status === "saved")) return { status: "saved", retry: () => {} };
+  return { status: "idle", retry: () => {} };
+}
+
+function deepEqual(a, b) {
+  if (Object.is(a, b)) return true;
+  if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a)) {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i += 1) {
+      if (!deepEqual(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  for (let i = 0; i < keysA.length; i += 1) {
+    const k = keysA[i];
+    if (!Object.prototype.hasOwnProperty.call(b, k) || !deepEqual(a[k], b[k])) return false;
+  }
+  return true;
+}
 
 /* Robust debounced save: compares content, not a "first run" flag,
    so it survives React StrictMode's double-invoked effects without
@@ -439,6 +491,7 @@ function useDebouncedSave(value, key, ready, delay = 700) {
   const latestKey = useRef(key);
   latestValue.current = value;
   latestKey.current = key;
+  const triggerRetry = () => setRetryToken((n) => n + 1);
 
   useEffect(() => {
     if (!ready) return;
@@ -447,8 +500,9 @@ function useDebouncedSave(value, key, ready, delay = 700) {
       lastSaved.current = value;
       return;
     }
-    if (_.isEqual(value, lastSaved.current) && retryToken === 0) return;
+    if (deepEqual(value, lastSaved.current) && retryToken === 0) return;
     setStatus("saving");
+    reportSaveStatus(key, "saving", triggerRetry);
     dirtySaveKeys.add(key);
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(async () => {
@@ -460,8 +514,10 @@ function useDebouncedSave(value, key, ready, delay = 700) {
         dirtySaveKeys.delete(key);
         lastSaved.current = value;
         setStatus("saved");
+        reportSaveStatus(key, "saved", triggerRetry);
       } else {
         setStatus("error");
+        reportSaveStatus(key, "error", triggerRetry);
       }
     }, delay);
     // Only clears the pending timer so a fresh one can be scheduled on
@@ -480,8 +536,17 @@ function useDebouncedSave(value, key, ready, delay = 700) {
         clearTimeout(timer.current);
         timer.current = null;
         const flushingKey = latestKey.current;
-        saveKey(flushingKey, latestValue.current).finally(() => {
-          dirtySaveKeys.delete(flushingKey);
+        const flushingValue = latestValue.current;
+        const retryFlush = () => {
+          reportSaveStatus(flushingKey, "saving", retryFlush);
+          saveKey(flushingKey, flushingValue).then((ok) => {
+            if (ok) dirtySaveKeys.delete(flushingKey);
+            reportSaveStatus(flushingKey, ok ? "saved" : "error", retryFlush);
+          });
+        };
+        saveKey(flushingKey, flushingValue).then((ok) => {
+          if (ok) dirtySaveKeys.delete(flushingKey);
+          reportSaveStatus(flushingKey, ok ? "saved" : "error", retryFlush);
         });
       } else {
         dirtySaveKeys.delete(latestKey.current);
@@ -489,7 +554,7 @@ function useDebouncedSave(value, key, ready, delay = 700) {
     };
   }, []);
 
-  return { status, retry: () => setRetryToken((n) => n + 1) };
+  return { status, retry: triggerRetry };
 }
 
 /* ------------------------------------------------------------------ */
@@ -603,7 +668,7 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loadRetry]);
 
-  const classIdxSave = useDebouncedSave(classes, "classIndex", ready);
+  useDebouncedSave(classes, "classIndex", ready);
   useDebouncedSave(studentIndex, "studentIndex", studentIndexReady);
 
   useEffect(() => {
@@ -748,8 +813,11 @@ export default function App() {
     setCalendarEvents((prev) => prev.filter((event) => event.id !== id));
   }
 
-  const calendarSave = useDebouncedSave(calendarEvents, "calendar:events", calendarReady);
-  const allCalendarEvents = [...officialEvents, ...(calendarEvents || [])];
+  useDebouncedSave(calendarEvents, "calendar:events", calendarReady);
+  const allCalendarEvents = useMemo(
+    () => [...officialEvents, ...(calendarEvents || [])],
+    [officialEvents, calendarEvents]
+  );
   const daysSinceBackup = lastBackupAt ? Math.floor((Date.now() - new Date(lastBackupAt).getTime()) / 86400000) : null;
   const backupOverdue = lastBackupAt !== undefined && (lastBackupAt === null || daysSinceBackup >= 7);
 
@@ -874,9 +942,10 @@ export default function App() {
     if (date) setJumpDate(date);
   }
 
-  const knownSchools = Array.from(
-    new Set(classes.flatMap((c) => (c.students || []).map((s) => s.school).filter(Boolean)))
-  ).sort();
+  const knownSchools = useMemo(
+    () => Array.from(new Set(classes.flatMap((c) => (c.students || []).map((s) => s.school).filter(Boolean)))).sort(),
+    [classes]
+  );
 
   const selectedClass = classes.find((c) => c.id === selectedId) || null;
 
@@ -901,7 +970,6 @@ export default function App() {
       <TopNav
         view={view}
         setView={setView}
-        saveStatus={classIdxSave}
         backupOverdue={backupOverdue}
         onToggleBackup={() => setBackupOpen((v) => !v)}
       />
@@ -947,7 +1015,6 @@ export default function App() {
           onEditCalendarEvent={updateCalendarEvent}
           calendarReady={calendarReady}
           officialCalendarStatus={officialCalendarStatus}
-          calendarSaveState={calendarSave}
           knownSchools={knownSchools}
         />
       )}
@@ -981,7 +1048,6 @@ export default function App() {
           studentIndex={studentIndex}
         />
       )}
-      <style>{CSS}</style>
     </Shell>
   );
 }
@@ -1094,7 +1160,8 @@ function LessonVideoRow({ row, studentIndex, status, onSave }) {
 /* Top nav                                                              */
 /* ------------------------------------------------------------------ */
 
-function TopNav({ view, setView, saveStatus, backupOverdue, onToggleBackup }) {
+function TopNav({ view, setView, backupOverdue, onToggleBackup }) {
+  const saveStatus = useGlobalSaveStatus();
   return (
     <header className="topnav">
       <div className="brand">
@@ -1122,12 +1189,28 @@ function TopNav({ view, setView, saveStatus, backupOverdue, onToggleBackup }) {
 /* Today (date/calendar) view                                          */
 /* ------------------------------------------------------------------ */
 
-function MonthCalendar({ selected, onSelect, classes, hasSession, calendarEvents, onAddEvent, knownSchools, calendarSaveState }) {
+function MonthCalendar({ selected, onSelect, classes, hasSession, calendarEvents, onAddEvent, knownSchools }) {
   const selDate = fromDateStr(selected);
   const [viewMode, setViewMode] = useState("month");
   const [viewYear, setViewYear] = useState(selDate.getFullYear());
   const [viewMonth, setViewMonth] = useState(selDate.getMonth());
   const [adding, setAdding] = useState(false);
+
+  const eventsByDate = useMemo(() => {
+    const map = new Map();
+    const list = Array.isArray(calendarEvents) ? calendarEvents : Object.values(calendarEvents || {});
+    for (const event of list) {
+      if (!event) continue;
+      for (const ds of eventDates(event)) {
+        if (!map.has(ds)) map.set(ds, []);
+        map.get(ds).push(event);
+      }
+    }
+    for (const dayList of map.values()) {
+      dayList.sort((a, b) => String(a.title || "").localeCompare(String(b.title || ""), "zh-Hant"));
+    }
+    return map;
+  }, [calendarEvents]);
 
   useEffect(() => {
     if (viewMode === "week") return;
@@ -1173,7 +1256,7 @@ function MonthCalendar({ selected, onSelect, classes, hasSession, calendarEvents
   function dayData(ds) {
     return {
       dayClasses: classes.filter((c) => hasSession(c, ds)),
-      dayEvents: eventsOnDate(calendarEvents, ds),
+      dayEvents: eventsByDate.get(ds) || [],
     };
   }
   function renderMonthCell(d, i) {
@@ -1236,7 +1319,6 @@ function MonthCalendar({ selected, onSelect, classes, hasSession, calendarEvents
             <button type="button" className={viewMode === "month" ? "active" : ""} onClick={() => setViewMode("month")}>月曆</button>
             <button type="button" className={viewMode === "week" ? "active" : ""} onClick={() => setViewMode("week")}>週曆</button>
           </div>
-          <SaveIndicator status={calendarSaveState.status} onRetry={calendarSaveState.retry} />
           <button type="button" className="btn-primary btn-sm" onClick={() => setAdding((value) => !value)}>{adding ? "取消新增" : "新增事件"}</button>
         </div>
       </div>
@@ -1343,7 +1425,7 @@ function CalendarEventForm({ date, initialEvent, knownSchools, onCancel, onCreat
   );
 }
 
-function TodayView({ classes, onOpenClass, calendarEvents, onAddCalendarEvent, onDeleteCalendarEvent, onEditCalendarEvent, calendarReady, officialCalendarStatus, calendarSaveState, knownSchools }) {
+function TodayView({ classes, onOpenClass, calendarEvents, onAddCalendarEvent, onDeleteCalendarEvent, onEditCalendarEvent, calendarReady, officialCalendarStatus, knownSchools }) {
   const [selected, setSelected] = useState(todayStr());
   const [attendanceMap, setAttendanceMap] = useState({});
   const classIdsKey = classes.map((c) => c.id).join(",");
@@ -1375,7 +1457,7 @@ function TodayView({ classes, onOpenClass, calendarEvents, onAddCalendarEvent, o
         <h1>{formatDisplay(selected)}</h1>
         <div className="today-summary"><span>課程<b>{courseCount}</b>班</span><span>學生<b>{studentTotal}</b>人</span>{eventCount > 0 && <span>事件<b>{eventCount}</b>項</span>}</div>
       </section>
-      <MonthCalendar selected={selected} onSelect={setSelected} classes={classes} hasSession={hasSession} calendarEvents={calendarEvents} onAddEvent={onAddCalendarEvent} knownSchools={knownSchools} calendarSaveState={calendarSaveState} />
+      <MonthCalendar selected={selected} onSelect={setSelected} classes={classes} hasSession={hasSession} calendarEvents={calendarEvents} onAddEvent={onAddCalendarEvent} knownSchools={knownSchools} />
       {selectedDayEvents.length > 0 && <CalendarEventsPanel date={selected} events={calendarEvents} onDelete={onDeleteCalendarEvent} onEdit={onEditCalendarEvent} knownSchools={knownSchools} />}
       <div className="section-heading-row"><div className="section-label">上課班級</div><span className="section-count">{courseCount} 班</span></div>
       {matches.length === 0 && <div className="empty-note empty-note-card">當日沒有課程。</div>}
@@ -1526,6 +1608,14 @@ function NewClassForm({ onCancel, onCreate }) {
 /* ------------------------------------------------------------------ */
 
 function ClassDetail({ cls, allClasses, onNavigateClass, tab, setTab, jumpDate, setJumpDate, knownSchools, studentIndex, onBack, onUpdateClass, onArchive, onPurgeStudent }) {
+  const [visitedTabs, setVisitedTabs] = useState(() => new Set([tab]));
+  useEffect(() => {
+    setVisitedTabs(new Set([tab]));
+  }, [cls.id]);
+  useEffect(() => {
+    setVisitedTabs((prev) => (prev.has(tab) ? prev : new Set([...prev, tab])));
+  }, [tab]);
+
   const tabs = [
     { id: "attendance", label: "出缺勤", icon: ClipboardList },
     { id: "quiz", label: "平時考", icon: CircleDot },
@@ -1573,23 +1663,31 @@ function ClassDetail({ cls, allClasses, onNavigateClass, tab, setTab, jumpDate, 
         ))}
       </div>
 
-      <div style={{ display: tab === "attendance" ? "block" : "none" }}>
-        <AttendanceTab key={cls.id + ":attendance"} cls={cls} date={jumpDate} setDate={setJumpDate} onUpdateClass={onUpdateClass} studentIndex={studentIndex} />
-      </div>
-      <div style={{ display: tab === "quiz" ? "block" : "none" }}>
-        <AssessmentTab key={cls.id + ":quiz"} cls={cls} storageKeyName={`quiz:${cls.id}`} unitLabel="平時考" withSegment withRank={false} />
-      </div>
-      <div style={{ display: tab === "exam" ? "block" : "none" }}>
-        <AssessmentTab key={cls.id + ":exam"} cls={cls} storageKeyName={`exam:${cls.id}`} unitLabel="段考" withSegment={false} withRank />
-      </div>
-      {cls.hasFee && (
+      {visitedTabs.has("attendance") && (
+        <div style={{ display: tab === "attendance" ? "block" : "none" }}>
+          <AttendanceTab key={cls.id + ":attendance"} cls={cls} date={jumpDate} setDate={setJumpDate} onUpdateClass={onUpdateClass} studentIndex={studentIndex} />
+        </div>
+      )}
+      {visitedTabs.has("quiz") && (
+        <div style={{ display: tab === "quiz" ? "block" : "none" }}>
+          <AssessmentTab key={cls.id + ":quiz"} cls={cls} storageKeyName={`quiz:${cls.id}`} unitLabel="平時考" withSegment withRank={false} />
+        </div>
+      )}
+      {visitedTabs.has("exam") && (
+        <div style={{ display: tab === "exam" ? "block" : "none" }}>
+          <AssessmentTab key={cls.id + ":exam"} cls={cls} storageKeyName={`exam:${cls.id}`} unitLabel="段考" withSegment={false} withRank />
+        </div>
+      )}
+      {cls.hasFee && visitedTabs.has("fee") && (
         <div style={{ display: tab === "fee" ? "block" : "none" }}>
           <FeeTab key={cls.id + ":fee"} cls={cls} />
         </div>
       )}
-      <div style={{ display: tab === "roster" ? "block" : "none" }}>
-        <RosterTab key={cls.id + ":roster"} cls={cls} knownSchools={knownSchools} studentIndex={studentIndex} onUpdateClass={onUpdateClass} onPurgeStudent={onPurgeStudent} />
-      </div>
+      {visitedTabs.has("roster") && (
+        <div style={{ display: tab === "roster" ? "block" : "none" }}>
+          <RosterTab key={cls.id + ":roster"} cls={cls} knownSchools={knownSchools} studentIndex={studentIndex} onUpdateClass={onUpdateClass} onPurgeStudent={onPurgeStudent} />
+        </div>
+      )}
     </div>
   );
 }
@@ -1661,15 +1759,14 @@ function AttendanceTab({ cls, date, setDate, onUpdateClass, studentIndex }) {
   const [editingCell, setEditingCell] = useState(null);
   const [journalDraft, setJournalDraft] = useState({ content: "", note: "", videoUrl: "" });
   const [videoLinkError, setVideoLinkError] = useState("");
-  const [videoSaveWatch, setVideoSaveWatch] = useState(false); // show the save result next to the link box after it was changed
   const storageKeyName = `attendance:${cls.id}`;
   const [data, setData, ready] = useCachedStore(storageKeyName, {});
 
-  const saveState = useDebouncedSave(data, storageKeyName, ready);
+  useDebouncedSave(data, storageKeyName, ready);
 
   const dayData = { note: "", content: "", records: {}, ...(data[date] || {}) };
-  const journalTimer = useRef(null);
   const pendingJournalRef = useRef(null);
+  const journalDraftDirtyKey = `journal-draft:${cls.id}`;
 
   function commitJournalValues(targetDate, fields) {
     if (!targetDate || !fields || !Object.keys(fields).length) return;
@@ -1687,10 +1784,7 @@ function AttendanceTab({ cls, date, setDate, onUpdateClass, studentIndex }) {
   }
 
   function flushPendingJournal() {
-    if (journalTimer.current) {
-      clearTimeout(journalTimer.current);
-      journalTimer.current = null;
-    }
+    dirtySaveKeys.delete(journalDraftDirtyKey);
     const pending = pendingJournalRef.current;
     pendingJournalRef.current = null;
     if (pending) commitJournalValues(pending.date, pending.fields);
@@ -1699,7 +1793,6 @@ function AttendanceTab({ cls, date, setDate, onUpdateClass, studentIndex }) {
   useEffect(() => {
     setJournalDraft({ content: dayData.content || "", note: dayData.note || "", videoUrl: dayData.videoUrl || "" });
     setVideoLinkError("");
-    setVideoSaveWatch(false);
     return () => { flushPendingJournal(); };
     // 只在切換日期或初次載入時同步，避免每次輸入都被資料狀態覆蓋。
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1760,18 +1853,12 @@ function AttendanceTab({ cls, date, setDate, onUpdateClass, studentIndex }) {
   function markStopped(studentId) {
     onUpdateClass((c) => ({ ...c, students: c.students.map((s) => (s.id === studentId ? { ...s, endDate: date, resumeDate: "" } : s)) }));
   }
-  useEffect(() => {
-    if (!videoSaveWatch || saveState.status !== "saved") return undefined;
-    const timer = setTimeout(() => setVideoSaveWatch(false), 4000);
-    return () => clearTimeout(timer);
-  }, [videoSaveWatch, saveState.status]);
   function handleJournalTextChange(field, nextValue) {
     setJournalDraft((draft) => ({ ...draft, [field]: nextValue }));
     const prevPending = pendingJournalRef.current;
     const fields = prevPending && prevPending.date === date ? { ...prevPending.fields, [field]: nextValue } : { [field]: nextValue };
     pendingJournalRef.current = { date, fields };
-    if (journalTimer.current) clearTimeout(journalTimer.current);
-    journalTimer.current = setTimeout(() => { flushPendingJournal(); }, 350);
+    dirtySaveKeys.add(journalDraftDirtyKey);
   }
   function saveJournalField(field) {
     let value = journalDraft[field] || "";
@@ -1781,7 +1868,6 @@ function AttendanceTab({ cls, date, setDate, onUpdateClass, studentIndex }) {
       setVideoLinkError("");
       value = check.url;
       if (value !== journalDraft.videoUrl) setJournalDraft((draft) => ({ ...draft, videoUrl: value }));
-      if (value !== (dayData.videoUrl || "")) setVideoSaveWatch(true);
       commitJournalValues(date, { videoUrl: value });
       return;
     }
@@ -1789,10 +1875,7 @@ function AttendanceTab({ cls, date, setDate, onUpdateClass, studentIndex }) {
       const rest = { ...pendingJournalRef.current.fields };
       delete rest[field];
       pendingJournalRef.current = Object.keys(rest).length ? { date, fields: rest } : null;
-      if (!pendingJournalRef.current && journalTimer.current) {
-        clearTimeout(journalTimer.current);
-        journalTimer.current = null;
-      }
+      if (!pendingJournalRef.current) dirtySaveKeys.delete(journalDraftDirtyKey);
     }
     commitJournalValues(date, { [field]: value });
   }
@@ -1843,7 +1926,6 @@ function AttendanceTab({ cls, date, setDate, onUpdateClass, studentIndex }) {
           <button className={"pill pill-sm" + (viewMode === "single" ? " pill-active" : "")} onClick={() => setViewMode("single")}>單日紀錄</button>
           <button className={"pill pill-sm" + (viewMode === "overview" ? " pill-active" : "")} onClick={() => setViewMode("overview")}>總覽</button>
         </div>
-        <SaveIndicator status={saveState.status} onRetry={saveState.retry} />
       </div>
 
       {viewMode === "overview" ? (
@@ -1904,7 +1986,7 @@ function AttendanceTab({ cls, date, setDate, onUpdateClass, studentIndex }) {
           )}
 
           <label className="field" style={{ marginTop: 10 }}>
-            <span>教學日誌（自動儲存）</span>
+            <span>教學日誌（離開欄位後儲存）</span>
             <textarea className="journal-textarea" value={journalDraft.content} onChange={(e) => handleJournalTextChange("content", e.target.value)} onBlur={() => saveJournalField("content")} placeholder="例：CH2 2-1～2-2、講義 p12-15…" rows={2} />
           </label>
           <label className="field" style={{ marginTop: 8 }}>
@@ -1912,7 +1994,7 @@ function AttendanceTab({ cls, date, setDate, onUpdateClass, studentIndex }) {
             <input value={journalDraft.note} onChange={(e) => handleJournalTextChange("note", e.target.value)} onBlur={() => saveJournalField("note")} placeholder="例：颱風停課、教室異動…" />
           </label>
           <label className="field" style={{ marginTop: 8 }}>
-            <span>當日錄影連結（選填）{videoSaveWatch && <> <SaveIndicator status={saveState.status} onRetry={saveState.retry} /></>}</span>
+            <span>當日錄影連結（選填）</span>
             <input type="url" value={journalDraft.videoUrl} onChange={(e) => setJournalDraft((draft) => ({ ...draft, videoUrl: e.target.value }))} onBlur={() => saveJournalField("videoUrl")} placeholder="貼上錄影連結" />
           </label>
           {videoLinkError && <div className="field-error" role="alert">{videoLinkError}（尚未儲存）</div>}
@@ -2238,7 +2320,7 @@ function AssessmentTab({ cls, storageKeyName, unitLabel, withSegment, withRank }
 
   const [data, setData, ready] = useCachedStore(storageKeyName, { columns: [], scores: {} });
 
-  const saveState = useDebouncedSave(data, storageKeyName, ready);
+  useDebouncedSave(data, storageKeyName, ready);
 
   function addColumn() {
     if (!newName.trim()) return;
@@ -2423,7 +2505,6 @@ function AssessmentTab({ cls, storageKeyName, unitLabel, withSegment, withRank }
           </select>
         </div>
         <div className="row-actions">
-          <SaveIndicator status={saveState.status} onRetry={saveState.retry} />
           <button className="btn-primary btn-sm" onClick={() => { setNewSubject(hasSubjects && cls.subjects.includes(activeSubject) ? activeSubject : ""); setAdding(true); }}><Plus size={16} /> 新增{unitLabel}</button>
         </div>
       </div>
@@ -2635,7 +2716,7 @@ function FeeTab({ cls }) {
   const storageKeyName = `fee:${cls.id}`;
   const [data, setData, ready] = useCachedStore(storageKeyName, { charges: [] });
 
-  const saveState = useDebouncedSave(data, storageKeyName, ready);
+  useDebouncedSave(data, storageKeyName, ready);
 
   function addCharge(charge) {
     setData((prev) => ({ charges: [...prev.charges, { id: genId(), paid: false, paidDate: "", ...charge }] }));
@@ -2694,7 +2775,6 @@ function FeeTab({ cls }) {
       <div className="row-between" style={{ marginTop: 10 }}>
         <span />
         <div className="row-actions">
-          <SaveIndicator status={saveState.status} onRetry={saveState.retry} />
           <button className="btn-primary btn-sm" onClick={() => setAdding(true)}><Plus size={16} /> 新增收費</button>
         </div>
       </div>
@@ -2860,7 +2940,7 @@ function OrphanRecovery({ cls, onUpdateClass, onPurgeStudent }) {
           loadKey(`attendance:${cls.id}`, {}),
           loadKey(`quiz:${cls.id}`, { columns: [], scores: {} }),
           loadKey(`exam:${cls.id}`, { columns: [], scores: {} }),
-          loadKey(`fee:${cls.id}`, { charges: [] }),
+          cls.hasFee ? loadKey(`fee:${cls.id}`, { charges: [] }) : Promise.resolve({ charges: [] }),
         ]);
       } catch {
         if (!cancelled) { setOrphans([]); setLoading(false); }
@@ -3289,493 +3369,3 @@ function OverrideList({ cls, onUpdateClass }) {
     </div>
   );
 }
-
-/* ------------------------------------------------------------------ */
-/* Styles                                                                */
-/* ------------------------------------------------------------------ */
-
-const CSS = `
-${FONT_IMPORT_CSS}
-${THEME_VARS_CSS}
-* { box-sizing: border-box; }
-.shell { min-height: 100vh; width: 100%; overflow-x: hidden; background: var(--paper); color: var(--ink); font-family: 'Noto Sans TC', sans-serif; padding-bottom: 40px; }
-.loading { padding: 40px; text-align: center; color: var(--ink-soft); }
-.load-error-screen { max-width: 440px; margin: 60px auto; padding: 24px; background: #FFFFFF; border: 1px solid #E4DFD3; border-radius: 14px; text-align: center; line-height: 1.7; }
-.load-error-title { font-size: 18px; font-weight: 700; margin-bottom: 6px; }
-.load-error-banner { display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; margin: 12px 16px 0; padding: 10px 14px; border-radius: 10px; background: #FBEDEA; border: 1px solid #E8B8B0; color: #8C332E; font-size: 14px; line-height: 1.6; }
-
-.topnav { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 12px; padding: 14px 16px; background: var(--paper); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
-.brand { display: flex; align-items: center; gap: 8px; margin-right: 4px; }
-.brand-mark { width: 28px; height: 28px; border-radius: 6px; background: var(--brass); color: white; display: flex; align-items: center; justify-content: center; font-family: 'Noto Serif TC', serif; font-weight: 700; font-size: 14px; transform: rotate(-4deg); }
-.brand-text { font-family: 'Noto Serif TC', serif; font-weight: 700; font-size: 16px; }
-
-.nav-pills { display: flex; gap: 6px; }
-.nav-pills-center { margin: 0 auto; }
-.nav-pills-sub { margin-bottom: 2px; }
-.pill-warning { background: #FBEAE9; color: #8C332E; border-color: #F0C6C3; }
-
-.topnav-actions { display: flex; align-items: center; gap: 10px; }
-  .save-indicator { font-size: 11px; color: var(--ink-soft); font-family: 'IBM Plex Mono', monospace; white-space: nowrap; }
-  .save-indicator-error { border: none; background: none; color: #B23A34; cursor: pointer; font-family: inherit; padding: 0; text-decoration: underline; }
-
-.toast { position: sticky; top: 58px; z-index: 9; margin: 0 16px 0; max-width: 1148px; margin-left: auto; margin-right: auto; background: var(--ink); color: white; border-radius: 10px; padding: 10px 14px; font-size: 13px; display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px; }
-.toast button { background: none; border: none; color: white; opacity: 0.7; cursor: pointer; display: flex; }
-
-.backup-warning { display: flex; align-items: center; justify-content: space-between; gap: 10px; background: #FBEAE9; border: 1px solid #F0C6C3; color: #8C332E; border-radius: 10px; padding: 10px 14px; font-size: 13px; margin-bottom: 12px; flex-wrap: wrap; }
-
-.view-pad { padding: 16px; max-width: 1180px; margin: 0 auto; }
-.view-pad-attendance { max-width: 1180px; }
-
-.section-label { font-family: 'Noto Serif TC', serif; font-weight: 700; font-size: 15px; margin: 18px 0 10px; }
-.section-hint { font-size: 12px; color: var(--ink-soft); }
-
-.calendar { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 12px; }
-.calendar-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
-.calendar-title-group { display: flex; align-items: center; gap: 5px; min-width: 0; }
-.calendar-title { font-family: 'Noto Serif TC', serif; font-weight: 700; font-size: 15px; white-space: nowrap; }
-.calendar-header-actions { display: flex; align-items: center; justify-content: flex-end; gap: 7px; min-width: 0; }
-.calendar-weekdays { display: grid; grid-template-columns: repeat(7,1fr); text-align: center; font-size: 11px; color: var(--ink-soft); margin-bottom: 4px; }
-.calendar-grid { display: grid; grid-template-columns: repeat(7,1fr); gap: 3px; }
-.calendar-cell { min-height: 74px; border: 1px solid transparent; background: none; border-radius: 10px; display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 3px; padding: 6px 3px 4px; cursor: pointer; font-family: inherit; overflow: hidden; }
-.calendar-cell-num { font-family: 'IBM Plex Mono', monospace; font-size: 12px; text-align: center; }
-.calendar-cell-out { opacity: 0.38; }
-.calendar-cell-dots { display: flex; align-self: center; gap: 2px; height: 5px; }
-.calendar-cell-event-labels { display: flex; flex-direction: column; align-items: stretch; gap: 2px; width: 100%; min-height: 0; overflow: hidden; }
-.calendar-event-label { display: block; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; border-left: 3px solid; border-radius: 6px; padding: 2px 3px; font-size: 11px; line-height: 1.2; text-align: left; }
-.calendar-event-label-range { background: #F0EAF5 !important; }
-.calendar-event-label-scattered { border-style: dashed; }
-.calendar-event-label-start { border-top-left-radius: 6px; border-bottom-left-radius: 6px; }
-.calendar-event-label-end { border-top-right-radius: 6px; border-bottom-right-radius: 6px; }
-.calendar-event-more { color: var(--ink-soft); font-size: 11px; text-align: left; padding-left: 4px; }
-.calendar-cell-holiday { background: #FFF1EE; color: #8C332E; }
-.calendar-cell-selected { border-color: var(--ink); background: #F1F1EE; }
-.calendar-cell-selected.calendar-cell-holiday { background: #FFE1DC; }
-.calendar-cell-today { box-shadow: 0 0 0 2px var(--brass-soft); border-color: var(--brass); }
-.dot, .event-dot { width: 5px; height: 5px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
-.event-dot-large { width: 9px; height: 9px; margin-top: 4px; }
-.calendar-events-panel { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 10px 14px; margin-top: 14px; }
-.calendar-events-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.calendar-events-title { margin: 0; }
-.calendar-events-count, .calendar-event-duration { color: var(--ink-soft); font-size: 11px; font-family: 'IBM Plex Mono', monospace; white-space: nowrap; }
-.calendar-event-list { display: flex; flex-direction: column; gap: 2px; margin-top: 8px; }
-.calendar-event-row { display: flex; align-items: center; gap: 9px; padding: 6px 0; border-top: 1px solid var(--line); }
-.calendar-event-body { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
-.calendar-event-name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; font-weight: 700; }
-.calendar-event-schools { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--ink-soft); font-size: 11px; }
-.calendar-event-note { color: var(--ink-soft); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
-/* a row with a note has two or three lines: align everything to the first line instead of the middle */
-.calendar-event-row.has-note { align-items: flex-start; }
-.calendar-event-row.has-note .event-dot-large { margin-top: 5px; }
-.calendar-event-row.has-note .calendar-event-duration { margin-top: 4px; }
-.calendar-event-form { margin-top: 10px; }
-  .calendar-event-note-field { grid-column: 1 / -1; }
-  .calendar-schools-field { min-width: 0; grid-column: 1 / -1; }
-  .school-multi-picker { position: relative; }
-  .school-multi-picker summary { list-style: none; border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; background: var(--card); color: var(--ink); font-size: 13px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .school-multi-picker summary::-webkit-details-marker { display: none; }
-  .school-multi-picker[open] summary { border-color: var(--brass); }
-  .school-multi-options { position: absolute; z-index: 3; left: 0; right: 0; display: flex; flex-direction: column; gap: 3px; max-height: 190px; overflow: auto; margin-top: 4px; padding: 7px 9px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 20px rgba(33,38,43,0.12); }
-  .school-multi-options label { display: flex; align-items: center; gap: 7px; width: 100%; min-height: 27px; padding: 2px; font-size: 12px; white-space: nowrap; }
-  .school-multi-options input { accent-color: var(--brass); }
-  .calendar-date-picker-row { display: flex; align-items: center; gap: 6px; }
-  .calendar-date-picker-row input { min-width: 0; flex: 1; }
-  .calendar-selected-dates { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 10px; }
-  .calendar-selected-dates-label { color: var(--ink-soft); font-size: 11px; }
-  .calendar-date-chip { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--line); border-radius: 999px; padding: 4px 7px; background: #F8F5EE; color: var(--ink-soft); font-size: 11px; font-family: 'IBM Plex Mono', monospace; }
-  .calendar-date-chip button { display: inline-flex; align-items: center; border: 0; padding: 0; background: none; color: var(--ink-soft); }
-  .calendar-date-chip button:disabled { opacity: var(--disabled-opacity); cursor: not-allowed; }
-
-.card-list { display: flex; flex-direction: column; gap: 8px; }
-
-.class-card { display: flex; align-items: center; gap: 10px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; cursor: pointer; text-align: left; font-family: inherit; width: 100%; }
-.class-card-static { cursor: default; }
-.class-card-clickable { cursor: pointer; border: none; background: none; padding: 0; flex: 1; text-align: left; font-family: inherit; min-width: 0; }
-.class-card-dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
-.class-card-body { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.class-card-title { font-weight: 700; font-size: 15px; }
-.class-card-sub { font-size: 12px; color: var(--ink-soft); }
-.class-card-time { display: flex; align-items: center; gap: 3px; font-size: 11px; color: var(--brass); font-family: 'IBM Plex Mono', monospace; white-space: nowrap; }
-
-.chip-row { display: flex; flex-wrap: wrap; gap: 6px; }
-.chip { border: 1px solid var(--line); background: var(--card); border-radius: 999px; padding: 6px 12px; font-size: 12px; cursor: pointer; font-family: inherit; color: var(--ink); }
-.chip-removable { display: inline-flex; align-items: center; gap: 6px; cursor: default; }
-.chip-removable button { border: none; background: none; color: var(--ink-soft); cursor: pointer; display: flex; }
-
-.empty-note { color: var(--ink-soft); font-size: 13px; padding: 10px 2px; }
-.empty-state { text-align: center; color: var(--ink-soft); padding: 40px 20px; font-size: 14px; }
-
-.row-between { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-.row-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-
-.icon-btn { border: 1px solid var(--line); background: var(--card); border-radius: 8px; width: 32px; height: 32px; display: flex; align-items: center; justify-content: center; cursor: pointer; color: var(--ink-soft); flex-shrink: 0; }
-.icon-btn-danger { color: #B23A34; }
-
-.confirm-inline { display: inline-flex; align-items: center; gap: 6px; background: #FBEAE9; border: 1px solid #F0C6C3; border-radius: 10px; padding: 4px 6px; flex-wrap: wrap; }
-.confirm-inline-neutral { background: var(--brass-soft); border-color: #E3D2A9; }
-.confirm-inline-label-neutral { color: #8C6D2E; }
-.trial-tag { display: inline-block; margin-left: 4px; font-size: 11px; font-weight: 700; color: #7A5EA8; background: #F1EAF6; border: 1px solid #DCC8ED; border-radius: 6px; padding: 0 4px; vertical-align: middle; }
-.confirm-inline-label { font-size: 12px; color: #B23A34; padding-left: 4px; }
-
-.inline-form { display: flex; align-items: center; gap: 8px; margin-top: 8px; flex-wrap: wrap; background: var(--brass-soft); border: 1px solid #E3D2A9; border-radius: 10px; padding: 8px 10px; }
-
-.form-card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px; margin-top: 10px; }
-.form-title { font-weight: 700; margin-bottom: 10px; }
-.form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--ink-soft); min-width: 0; }
-.field input, .field select { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-size: 14px; color: var(--ink); font-family: inherit; background: white; width: 100%; min-width: 0; }
-.field-checkbox { flex-direction: row; align-items: center; gap: 8px; grid-column: 1 / -1; }
-.form-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
-.computed-total { font-family: 'IBM Plex Mono', monospace; font-weight: 700; padding: 8px 10px; font-size: 14px; }
-
-.detail-header { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
-.detail-title-wrap { flex: 1; min-width: 0; }
-.detail-title { font-family: 'Noto Serif TC', serif; font-weight: 700; font-size: 18px; }
-.detail-sub { font-size: 12px; color: var(--ink-soft); margin-top: 2px; }
-.detail-schedule { margin-top: 3px; display: flex; flex-direction: column; gap: 1px; }
-.detail-schedule-line { display: flex; flex-wrap: wrap; gap: 2px 8px; font-size: 12px; color: var(--ink-soft); }
-.detail-schedule-day { min-width: 60px; }
-.detail-schedule-time { font-family: 'IBM Plex Mono', monospace; }
-
-.tabbar { display: flex; gap: 4px; overflow-x: auto; border-bottom: 1px solid var(--line); margin-bottom: 12px; }
-.tab { display: flex; align-items: center; gap: 5px; white-space: nowrap; background: none; border: none; padding: 8px 10px; font-size: 13px; color: var(--ink-soft); cursor: pointer; border-bottom: 2px solid transparent; font-family: inherit; }
-.tab-active { color: var(--ink); border-bottom-color: var(--brass); font-weight: 700; }
-
-.date-nav { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.date-nav-label { display: flex; align-items: center; gap: 6px; font-weight: 700; font-family: 'IBM Plex Mono', monospace; font-size: 14px; }
-.date-nav-time { display: flex; align-items: center; gap: 3px; color: var(--brass); font-size: 12px; }
-.date-nav-picker { border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px; font-size: 12px; font-family: inherit; color: var(--ink-soft); }
-
-.tag { font-size: 11px; padding: 4px 9px; border-radius: 999px; font-weight: 500; }
-.tag-good { background: #EAF3EC; color: #3F7D5C; }
-.tag-muted { background: #EEEEEC; color: #71757A; }
-.tag-bad { background: #F7E5E3; color: #B23A34; }
-.tag-overdue { background: #B23A34; color: white; }
-
-.fee-overview-stats { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
-.fee-stat { font-size: 13px; font-weight: 600; padding: 5px 11px; border-radius: 999px; }
-.fee-stat-overdue { background: #B23A34; color: white; }
-.fee-stat-bad { background: #F7E5E3; color: #B23A34; }
-.fee-stat-good { background: #EAF3EC; color: #3F7D5C; }
-.fee-chip-grid { display: flex; flex-wrap: wrap; gap: 8px; }
-.fee-chip { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; border-radius: 10px; padding: 7px 12px; border: 1px solid transparent; cursor: pointer; font-family: inherit; text-align: left; transition: transform 0.1s ease; }
-.fee-chip:active { transform: scale(0.97); }
-.fee-chip-name { font-size: 13px; font-weight: 700; color: var(--ink); }
-.fee-chip-status { font-size: 11px; font-weight: 600; }
-.fee-chip-overdue { background: #B23A34; }
-.fee-chip-overdue .fee-chip-name { color: white; }
-.fee-chip-overdue .fee-chip-status { color: white; }
-.fee-chip-unpaid { background: #F7E5E3; }
-.fee-chip-unpaid .fee-chip-status { color: #B23A34; }
-.fee-chip-paid { background: #EAF3EC; }
-.fee-chip-paid .fee-chip-status { color: #3F7D5C; }
-.fee-chip-none { background: #EEEEEC; }
-.fee-chip-none .fee-chip-status { color: #71757A; }
-.fee-chip-active { border-color: var(--brass); box-shadow: 0 0 0 2px var(--brass-soft); }
-
-.segmented { display: inline-flex; background: #EEEEEC; border-radius: 10px; padding: 3px; gap: 2px; }
-.segmented-btn { border: none; background: transparent; font-family: inherit; font-size: 13px; font-weight: 600; color: var(--ink-soft); padding: 5px 12px; border-radius: 8px; cursor: pointer; }
-.segmented-btn.active { background: var(--card); color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,0.08); }
-
-.roll-list { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
-.roll-row { display: flex; align-items: center; gap: 10px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; flex-wrap: wrap; }
-.roll-name { min-width: 74px; font-size: 13px; font-weight: 500; }
-.roll-school { font-size: 11px; color: var(--ink-soft); font-weight: 400; }
-.status-group { display: flex; flex-wrap: wrap; gap: 5px; flex: 1; }
-.status-btn-disabled { opacity: var(--disabled-opacity); cursor: not-allowed; }
-.status-btn { border: 1px solid var(--line); background: white; color: var(--ink-soft); border-radius: 6px; padding: 5px 9px; font-size: 12px; cursor: pointer; font-family: inherit; }
-.status-btn-active { font-weight: 700; }
-
-.filter-select { border: 1px solid var(--line); border-radius: 8px; padding: 6px 9px; font-size: 12px; font-family: inherit; background: white; color: var(--ink); }
-
-.stats-panel { margin-top: 14px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 12px; }
-.stats-row-head { display: flex; gap: 14px; font-size: 13px; font-weight: 700; margin-bottom: 10px; flex-wrap: wrap; }
-.stats-row-head span:nth-child(2), .stats-row-head span:nth-child(4) { color: var(--brass); font-family: 'IBM Plex Mono', monospace; }
-.stats-table { display: flex; flex-direction: column; gap: 2px; }
-.stats-table-row { display: grid; grid-template-columns: 1fr 70px 70px; font-size: 13px; padding: 4px 2px; }
-.stats-table-head { color: var(--ink-soft); font-weight: 700; border-bottom: 1px solid var(--line); padding-bottom: 6px; margin-bottom: 2px; }
-.stats-table-row span:nth-child(2), .stats-table-row span:nth-child(3) { font-family: 'IBM Plex Mono', monospace; text-align: right; }
-.stats-table-row-5 { display: grid; grid-template-columns: minmax(60px,1fr) 44px 44px 36px 52px; font-size: 12px; padding: 4px 2px; gap: 3px; }
-.stats-table-row-5 span:not(:first-child) { font-family: 'IBM Plex Mono', monospace; text-align: right; overflow: hidden; text-overflow: ellipsis; }
-.stats-table-row-8 { display: grid; grid-template-columns: minmax(74px,1.2fr) repeat(7, minmax(48px, 1fr)); min-width: 450px; font-size: 11px; padding: 4px 2px; gap: 3px; }
-.stats-table-row-8 span:not(:first-child) { font-family: 'IBM Plex Mono', monospace; text-align: right; overflow: hidden; text-overflow: ellipsis; }
-.stat-positive { color: #3F7D5C; font-weight: 700; }
-.stat-negative { color: #B23A34; font-weight: 700; }
-.stats-table-row-rate { display: grid; grid-template-columns: minmax(60px,1fr) 44px 44px 44px 44px; font-size: 12px; padding: 4px 2px; gap: 3px; }
-.stats-table-row-rate span:not(:first-child) { font-family: 'IBM Plex Mono', monospace; text-align: right; overflow: hidden; text-overflow: ellipsis; }
-.stats-table-scroll { overflow-x: auto; max-width: 100%; }
-.journal-textarea { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-size: 13px; font-family: inherit; resize: vertical; background: white; color: var(--ink); }
-.status-chip { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 20px; padding: 0 4px; border: 1px solid transparent; border-radius: 6px; font-size: 11px; font-weight: 700; }
-.status-chip-list { display: inline-flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 2px; }
-.status-chip-list-compact { max-width: 76px; }
-.status-empty { color: #B4B5B0; font-size: 12px; }
-.attendance-overview { margin-top: 12px; }
-.attendance-overview-heading, .attendance-section-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
-.attendance-overview-title { margin-top: 2px; font-size: 15px; font-weight: 700; }
-.attendance-metric-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; margin-top: 11px; }
-.attendance-metric { min-width: 0; padding: 9px 10px; border: 1px solid var(--line); border-radius: 10px; background: #F8F5EE; }
-.attendance-metric-primary { background: var(--ink); border-color: var(--ink); color: white; }
-.attendance-metric-positive { background: #EAF3EC; border-color: #BFDCC9; }
-.attendance-metric-warning { background: #FBF3DE; border-color: #EFDBA0; }
-.attendance-metric-danger { background: #FBEAE9; border-color: #F0C6C3; }
-.attendance-metric > span, .attendance-metric > small { display: block; color: var(--ink-soft); font-size: 11px; }
-.attendance-metric-primary > span, .attendance-metric-primary > small { color: rgba(255,255,255,0.72); }
-.attendance-metric > strong { display: block; margin: 4px 0 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: 'IBM Plex Mono', monospace; font-size: 17px; }
-.attendance-section-card { margin-top: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); }
-.attendance-student-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; }
-.attendance-student-card { min-width: 0; padding: 9px 10px; border: 1px solid var(--line); border-radius: 10px; background: #F8F5EE; }
-.attendance-student-card-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 12px; }
-.attendance-student-card-head strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.attendance-student-card-head span, .attendance-student-rate { color: var(--ink-soft); font-size: 11px; }
-.attendance-student-rate { margin-top: 7px; }
-.attendance-student-rate b { float: right; color: var(--ink); font-family: 'IBM Plex Mono', monospace; font-size: 12px; }
-.attendance-mini-bars { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
-.attendance-mini-bar-row { display: grid; grid-template-columns: 30px minmax(30px, 1fr) 20px; align-items: center; gap: 5px; color: var(--ink-soft); font-size: 11px; }
-.attendance-mini-bar-row > div { height: 5px; overflow: hidden; border-radius: 999px; background: #E7E5DE; }
-.attendance-mini-bar-row i { display: block; height: 100%; border-radius: inherit; }
-.attendance-mini-bar-row b { color: var(--ink); text-align: right; font-family: 'IBM Plex Mono', monospace; font-size: 11px; }
-.attendance-timeline-list { display: flex; flex-direction: column; gap: 5px; }
-.attendance-timeline-row { display: grid; grid-template-columns: 100px minmax(0, 1fr) 18px; align-items: start; gap: 9px; width: 100%; padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px; background: #F8F5EE; color: var(--ink); text-align: left; font-family: inherit; }
-.attendance-timeline-row:hover { border-color: var(--brass); background: #FFFDF7; }
-.attendance-timeline-row.has-anomaly { border-left: 3px solid var(--brass); }
-.attendance-timeline-date-button { align-self: stretch; border: 0; padding: 3px 0; background: transparent; color: inherit; text-align: left; font-family: inherit; cursor: pointer; }
-.attendance-timeline-date-button:hover .attendance-timeline-date { color: var(--brass); text-decoration: underline; }
-.attendance-timeline-date { font-family: 'IBM Plex Mono', monospace; font-size: 11px; }
-.attendance-timeline-date small { display: inline-block; margin-left: 4px; color: var(--ink-soft); font-family: 'Noto Sans TC', sans-serif; }
-.attendance-timeline-main { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; min-width: 0; font-size: 11px; }
-.attendance-timeline-main > span { overflow: hidden; color: var(--ink-soft); text-overflow: ellipsis; white-space: nowrap; }
-.attendance-timeline-main > strong { white-space: nowrap; }
-.attendance-anomaly-list { display: flex; flex-direction: column; gap: 4px; width: 100%; margin-top: 4px; }
-.attendance-anomaly-item { display: grid; grid-template-columns: minmax(70px, auto) 78px minmax(120px, 1fr) auto; align-items: center; gap: 6px; width: 100%; border: 1px solid #E5D4A9; border-radius: 6px; padding: 5px 7px; background: #FFFDF7; color: var(--ink); text-align: left; font-family: inherit; font-size: 11px; cursor: pointer; }
-.attendance-anomaly-item:hover, .attendance-anomaly-item:focus-visible { border-color: var(--brass); box-shadow: 0 2px 7px rgba(184,134,59,0.14); outline: none; }
-.attendance-anomaly-item b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.attendance-anomaly-item > span { overflow: hidden; color: var(--ink-soft); text-overflow: ellipsis; white-space: nowrap; }
-.attendance-anomaly-item em { color: var(--brass); font-style: normal; font-weight: 700; white-space: nowrap; }
-.attendance-timeline-arrow { padding-top: 3px; color: var(--brass); font-size: 18px; text-align: right; }
-.attendance-editable-cell { padding: 3px !important; }
-.attendance-cell-button { display: flex; align-items: center; justify-content: center; min-height: 28px; width: 100%; min-width: 54px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: inherit; cursor: pointer; font-family: inherit; }
-.attendance-cell-button:hover, .attendance-cell-button:focus-visible { border-color: var(--brass); background: #FFFDF7; outline: none; }
-.attendance-matrix .matrix-col-head { min-width: 150px; }
-.attendance-editor-drawer { position: fixed; z-index: 20; left: 50%; bottom: 14px; width: min(820px, calc(100vw - 28px)); max-height: calc(100vh - 28px); overflow: auto; transform: translateX(-50%); }
-.attendance-editor-panel { margin-top: 0; padding: 14px 16px; border: 1px solid var(--brass); border-radius: 14px; background: #FFFDF7; box-shadow: 0 8px 24px rgba(33,38,43,0.18); }
-.attendance-editor-warning { display: flex; flex-direction: column; gap: 3px; margin-top: 10px; padding: 9px 10px; border: 1px solid #F0C6C3; border-radius: 8px; background: #FBEAE9; color: #8C332E; font-size: 11px; }
-.attendance-editor-warning strong { font-size: 12px; }
-.attendance-editor-warning span { color: #8C332E; line-height: 1.5; }
-.attendance-editor-actions .btn-danger { min-width: 150px; }
-.view-pad-attendance .matrix-scroll { max-height: min(64vh, 650px); }
-.view-pad-attendance .attendance-matrix .matrix-col-head { min-width: 150px; }
-.view-pad-attendance .attendance-matrix .matrix-row-head { min-width: 116px; }
-.view-pad-attendance .attendance-matrix .attendance-cell-button { min-width: 96px; min-height: 38px; }
-.view-pad-attendance .attendance-matrix .matrix-col-school { white-space: normal; line-height: 1.35; min-height: 15px; }
-.student-inactive-name-input { min-width: 135px; }
-.student-row-inactive .student-input { min-width: 135px; }
-.student-group-select { flex: 0 1 132px; min-width: 118px; }
-.student-group-tag { display: inline-block; margin-left: 5px; padding: 1px 5px; border-radius: 999px; background: #E9EFF6; color: #3F5E8C; font-size: 11px; font-weight: 700; vertical-align: middle; }
-.attendance-editor-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
-.attendance-editor-heading strong, .attendance-editor-heading span { display: block; }
-.attendance-editor-heading span { margin-top: 2px; color: var(--ink-soft); font-size: 11px; }
-.attendance-editor-options { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
-.attendance-editor-status { border: 1px solid var(--line); border-radius: 6px; padding: 6px 9px; background: white; color: var(--ink-soft); font-family: inherit; font-size: 12px; cursor: pointer; }
-.attendance-editor-status:hover:not(:disabled) { border-color: var(--brass); }
-.attendance-editor-status:disabled { opacity: var(--disabled-opacity); cursor: not-allowed; }
-.attendance-editor-hint { margin-top: 8px; color: var(--ink-soft); font-size: 11px; }
-.attendance-editor-actions { display: grid; grid-template-columns: auto 1fr auto auto; align-items: center; gap: 6px; margin-top: 10px; }
-.matrix-row-head-clickable { cursor: pointer; }
-.matrix-row-head-clickable:hover { text-decoration: underline; }
-
-.chart-card { margin-top: 14px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 12px; }
-
-.score-dashboard { margin-top: 14px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px; }
-.score-dashboard-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
-.score-dashboard-title { margin-top: 2px; font-size: 15px; font-weight: 700; }
-.score-dashboard-note { flex-shrink: 0; color: var(--ink-soft); font-size: 11px; }
-.score-metric-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin-top: 11px; }
-.score-metric { min-width: 0; padding: 9px 10px; border: 1px solid var(--line); border-radius: 10px; background: #F8F5EE; }
-.score-metric-primary { background: var(--ink); border-color: var(--ink); color: white; }
-.score-metric-positive { background: #EAF3EC; border-color: #BFDCC9; }
-.score-metric-warning { background: #FBF3DE; border-color: #EFDBA0; }
-.score-metric-label, .score-metric-detail { display: block; color: var(--ink-soft); font-size: 11px; }
-.score-metric-primary .score-metric-label, .score-metric-primary .score-metric-detail { color: rgba(255,255,255,0.72); }
-.score-metric-value { display: block; margin: 4px 0 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: 'IBM Plex Mono', monospace; font-size: 18px; }
-.score-distribution, .score-leaderboard { margin-top: 14px; }
-.score-section-title { margin-bottom: 8px; font-size: 12px; font-weight: 700; color: var(--ink-soft); }
-.score-distribution-list { display: flex; flex-direction: column; gap: 6px; }
-.score-distribution-row { display: grid; grid-template-columns: 62px minmax(80px, 1fr) 72px; align-items: center; gap: 8px; font-size: 11px; }
-.score-distribution-label { color: var(--ink-soft); font-family: 'IBM Plex Mono', monospace; }
-.score-distribution-track, .score-leaderboard-track { height: 9px; overflow: hidden; border-radius: 999px; background: #EEEEEC; }
-.score-distribution-fill, .score-leaderboard-fill { display: block; height: 100%; min-width: 0; border-radius: inherit; transition: width 0.2s ease; }
-.score-distribution-count { text-align: right; font-family: 'IBM Plex Mono', monospace; white-space: nowrap; }
-.score-distribution-count small { color: var(--ink-soft); font-family: inherit; }
-.assessment-column-section { margin-top: 14px; }
-.assessment-column-strip { display: flex; gap: 8px; overflow-x: auto; padding: 1px 1px 4px; }
-.assessment-column-card { flex: 0 0 180px; min-width: 0; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: #F8F5EE; }
-.assessment-column-card-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; }
-.assessment-column-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 700; }
-.assessment-column-count, .assessment-column-date, .assessment-column-range, .assessment-column-segment { color: var(--ink-soft); font-size: 11px; }
-.assessment-column-date { margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: 'IBM Plex Mono', monospace; }
-.assessment-column-segment { margin-top: 3px; min-height: 14px; overflow-wrap: anywhere; }
-.assessment-column-score-row { display: flex; align-items: baseline; gap: 5px; margin-top: 9px; }
-.assessment-column-score-row strong { font-family: 'IBM Plex Mono', monospace; font-size: 21px; }
-.assessment-column-score-row span { color: var(--ink-soft); font-size: 11px; }
-.assessment-column-bar { height: 7px; overflow: hidden; margin: 4px 0 6px; border-radius: 999px; background: #EEEEEC; }
-.assessment-column-bar span { display: block; height: 100%; border-radius: inherit; }
-.score-leaderboard-list { display: flex; flex-direction: column; gap: 5px; }
-.score-leaderboard-row { display: grid; grid-template-columns: 22px minmax(120px, 1fr) 48px 42px 46px 74px; align-items: center; gap: 7px; padding: 7px 8px; border: 1px solid var(--line); border-radius: 8px; background: #F8F5EE; font-size: 11px; }
-.score-leaderboard-rank { color: var(--ink-soft); text-align: center; font-family: 'IBM Plex Mono', monospace; }
-.score-leaderboard-name { display: flex; align-items: center; gap: 5px; overflow: hidden; font-weight: 600; }
-.score-leaderboard-name > span:first-child, .score-leaderboard-count { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.score-leaderboard-count { flex-shrink: 0; color: var(--ink-soft); font-size: 11px; font-weight: 400; }
-.score-leaderboard-track { height: 7px; margin-top: 4px; }
-.score-leaderboard-score, .score-leaderboard-delta, .score-leaderboard-pr, .score-leaderboard-latest { overflow: hidden; text-align: right; font-family: 'IBM Plex Mono', monospace; white-space: nowrap; }
-.score-leaderboard-score { font-size: 14px; }
-.score-leaderboard-delta.is-up { color: #3F7D5C; }
-.score-leaderboard-delta.is-down { color: #B23A34; }
-.score-leaderboard-pr, .score-leaderboard-latest { color: var(--ink-soft); font-size: 11px; }
-
-.matrix-scroll { overflow: auto; max-height: min(56vh, 520px); margin-top: 14px; border: 1px solid var(--line); border-radius: 10px; }
-.matrix { border-collapse: separate; border-spacing: 0; width: 100%; min-width: max-content; background: var(--card); }
-.matrix th, .matrix td { border-bottom: 1px solid var(--line); border-right: 1px solid var(--line); padding: 6px 8px; }
-.matrix thead th { position: sticky; top: 0; z-index: 3; background: var(--card); box-shadow: 0 2px 0 var(--line); }
-.matrix-corner { position: sticky !important; top: 0; left: 0; background: var(--ink) !important; color: white; z-index: 5 !important; min-width: 88px; font-size: 12px; text-align: left; }
-.matrix-row-head { position: sticky; left: 0; background: var(--card); z-index: 2; min-width: 88px; font-size: 13px; font-weight: 500; white-space: nowrap; box-shadow: 2px 0 0 var(--line); }
-.matrix-col-head { min-width: 118px; position: relative; font-size: 12px; }
-.matrix-col-school { margin-top: 3px; overflow: hidden; color: var(--ink-soft); text-overflow: ellipsis; white-space: nowrap; font-size: 11px; font-weight: 400; }
-.matrix-col-head-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 5px; min-height: 28px; }
-.matrix-col-head-top .confirm-inline { padding: 2px 3px; }
-.matrix-col-head-top .icon-btn { width: 28px; height: 28px; border-radius: 8px; }
-.matrix-col-head-actions { display: flex; align-items: flex-start; gap: 2px; flex-shrink: 0; }
-.matrix-col-name { min-width: 0; padding-top: 3px; font-weight: 700; overflow-wrap: anywhere; }
-.assessment-name-editor { width: 100%; display: grid; gap: 5px; }
-.assessment-name-input, .assessment-range-input { box-sizing: border-box; width: 100%; min-width: 0; border: 1px solid var(--brass); border-radius: 6px; padding: 5px 6px; background: #FFFDF7; color: var(--ink); font-family: inherit; font-size: 12px; font-weight: 600; outline: 2px solid rgba(184,134,59,0.16); }
-.assessment-range-input { font-size: 11px; font-weight: 500; outline-color: rgba(184,134,59,0.1); }
-.assessment-name-editor-actions { display: flex; align-items: center; gap: 4px; margin-top: 0; }
-.matrix-col-date { color: var(--ink-soft); font-family: 'IBM Plex Mono', monospace; font-size: 11px; margin-bottom: 3px; }
-.matrix-col-range { color: var(--ink-soft); font-size: 11px; line-height: 1.35; overflow-wrap: anywhere; }
-.matrix-cell { text-align: center; }
-.matrix-input { width: 64px; border: 1px solid var(--line); border-radius: 6px; padding: 5px 6px; font-family: 'IBM Plex Mono', monospace; font-size: 13px; text-align: center; transition: background 0.15s ease, border-color 0.15s ease; }
-.matrix-input::placeholder { color: #A2A5A1; }
-.matrix-input-band-excellent { background: #EAF3EC; border-color: #BFDCC9; color: #3F7D5C; font-weight: 700; }
-.matrix-input-band-good { background: #E9EFF6; border-color: #C3D3E7; color: #3F5E8C; font-weight: 700; }
-.matrix-input-band-fair { background: #FBF3DE; border-color: #EFDBA0; color: #8C6D2E; font-weight: 700; }
-.matrix-input-band-pass { background: #F3EEE3; border-color: #DCCCA8; color: #8C6D3F; font-weight: 700; }
-.matrix-input-band-below { background: #FBEAE9; border-color: #F0C6C3; color: #B23A34; font-weight: 700; }
-.matrix-input-sub { margin-top: 0; width: 76px; font-size: 11px; color: var(--ink-soft); }
-/* the score box and the rank box of one cell: side by side with a gap when the column is wide enough,
-   one above the other when it is not, and never touching, so the focus ring cannot cover the neighbour */
-.matrix-cell-inputs { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; }
-.matrix-input:focus-visible { outline-offset: 1px; position: relative; z-index: 1; }
-.matrix-input.is-invalid { border-color: var(--danger); background: var(--danger-soft); color: var(--danger); }
-@media (pointer: coarse) { .matrix-input-sub { width: 104px; } }
-
-@media (max-width: 720px) {
-  .attendance-overview-heading, .attendance-section-heading { flex-direction: column; gap: 4px; }
-  .attendance-metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .attendance-metric:first-child { grid-column: span 2; }
-  .attendance-timeline-row { grid-template-columns: 84px minmax(0, 1fr) 14px; gap: 6px; }
-  .attendance-timeline-main { display: block; }
-  .attendance-timeline-main > span { display: block; margin-top: 2px; }
-  .attendance-anomaly-item { grid-template-columns: minmax(70px, 1fr) auto; }
-  .attendance-anomaly-item > span { grid-column: 1; }
-  .attendance-anomaly-item em { grid-column: 2; grid-row: 1 / span 2; }
-  .matrix-corner, .matrix-row-head { min-width: 82px; }
-  .matrix-col-head, .view-pad-attendance .attendance-matrix .matrix-col-head { min-width: 105px; }
-  .view-pad-attendance .attendance-matrix .matrix-row-head { min-width: 82px; }
-  .view-pad-attendance .attendance-matrix .attendance-cell-button { min-width: 54px; min-height: 28px; }
-  .view-pad-attendance .attendance-matrix .matrix-col-school { white-space: nowrap; }
-  .student-row-inactive .student-input, .student-inactive-name-input { min-width: 0; width: 100%; }
-  .student-group-select { min-width: 0; width: 100%; }
-  .attendance-editor-drawer { bottom: 8px; width: calc(100vw - 16px); max-height: calc(100vh - 16px); }
-  .attendance-editor-actions { grid-template-columns: auto 1fr auto auto; }
-  .score-dashboard-heading { flex-direction: column; gap: 2px; }
-  .score-metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .score-metric:first-child { grid-column: span 2; }
-  .score-leaderboard-row { grid-template-columns: 20px minmax(100px, 1fr) 48px 42px; }
-  .score-leaderboard-pr, .score-leaderboard-latest { display: none; }
-}
-
-.fee-card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; }
-.fee-card-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
-.fee-card-name { font-weight: 700; font-size: 14px; }
-.fee-card-period { font-size: 12px; color: var(--ink-soft); font-family: 'IBM Plex Mono', monospace; }
-.fee-card-breakdown { display: flex; flex-wrap: wrap; gap: 8px; font-size: 12px; color: var(--ink-soft); margin-top: 8px; }
-.fee-card-total { font-weight: 700; color: var(--ink); }
-
-.panel { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px; margin-top: 14px; }
-.panel-warning { background: #FBF3DE; border-color: #EFDBA0; }
-.panel-title { display: flex; align-items: center; gap: 6px; font-weight: 700; margin-bottom: 10px; font-family: 'Noto Serif TC', serif; }
-.orphan-row { background: white; border: 1px solid #EFDBA0; border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; }
-.orphan-info { display: flex; flex-wrap: wrap; gap: 10px; font-size: 12px; color: var(--ink-soft); margin-bottom: 8px; font-family: 'IBM Plex Mono', monospace; }
-
-.student-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; align-items: center; }
-.student-row-inactive { background: #F1F1EE; border-radius: 8px; padding: 8px 10px; }
-.student-inactive-name { font-size: 13px; color: var(--ink-soft); flex: 1 1 140px; }
-.student-inactive-date { font-size: 11px; color: var(--ink-soft); font-family: 'IBM Plex Mono', monospace; }
-.student-input { flex: 1 1 120px; min-width: 0; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-size: 13px; font-family: inherit; background: white; color: var(--ink); }
-.school-add-row { display: flex; align-items: center; gap: 6px; flex: 1 1 200px; }
-.trial-check { display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--ink-soft); white-space: nowrap; flex-shrink: 0; }
-
-.rule-list { display: flex; flex-direction: column; gap: 6px; }
-.rule-chip { display: flex; align-items: center; justify-content: space-between; gap: 8px; background: var(--brass-soft); border: 1px solid #E3D2A9; border-radius: 10px; padding: 8px 12px; font-size: 13px; flex-wrap: wrap; }
-.rule-chip-past { background: #F1F1EE; border-color: var(--line); color: var(--ink-soft); }
-.hint-block { margin-top: 10px; font-size: 12px; color: var(--ink-soft); background: #F1F1EE; border-radius: 8px; padding: 8px 10px; line-height: 1.6; }
-/* TeachingRecord2 visual refresh: learning handbook / sticky-note style */
-body { margin: 0; background: var(--paper); }
-button, input, select, textarea { transition: border-color 160ms ease, box-shadow 160ms ease, background 160ms ease, transform 160ms ease; }
-button:active { transform: scale(.98); }
-.shell { position: relative; min-height: 100vh; background: radial-gradient(circle at 88% 0%, #FFF3E7 0, transparent 25rem), radial-gradient(circle at 0% 35%, #EAF8F5 0, transparent 28rem), var(--paper); }
-.shell::before { content: ""; position: fixed; inset: 0; pointer-events: none; opacity: .28; background-image: radial-gradient(#CBD4E7 0.7px, transparent 0.7px); background-size: 18px 18px; mask-image: linear-gradient(to bottom, black, transparent 75%); }
-.topnav { position: sticky; top: 0; z-index: 10; min-height: 74px; padding: 13px clamp(18px, 4vw, 48px); gap: 22px; background: rgba(255,255,255,.88); border-bottom: 1px solid rgba(229,233,242,.9); box-shadow: 0 5px 22px rgba(49,62,92,.06); backdrop-filter: blur(18px); }
-.brand { gap: 10px; min-width: 180px; }
-.brand-mark { width: 40px; height: 40px; border-radius: 12px 12px 12px 4px; padding: 2px; object-fit: contain; background: linear-gradient(145deg, var(--coral), #F7B36D); box-shadow: 0 8px 15px rgba(242,125,114,.26); transform: rotate(-5deg); }
-.brand-text { color: var(--ink); font-family: 'Noto Sans TC', sans-serif; font-size: 17px; letter-spacing: .04em; }
-.nav-pills { gap: 6px; }
-.nav-pill { display: inline-flex; align-items: center; gap: 6px; border: 0; padding: 9px 13px; color: #7B8799; }
-.nav-pill.pill-active { background: #EEF0FF; color: var(--blue); }
-.utility-pill { padding: 8px 11px; color: #8290A4; }
-.pill-warning { background: #FFF0D8 !important; color: #B8791B !important; }
-.view-pad { position: relative; z-index: 1; max-width: 1240px; padding: 28px clamp(18px, 4vw, 48px) 56px; }
-.calendar-shell { border: 0; border-radius: 18px; padding: 20px; box-shadow: var(--shadow-soft); }
-.calendar-header { margin-bottom: 18px; }.calendar-title-group { gap: 8px; }.calendar-title { color: var(--ink); font-size: 19px; letter-spacing: -.02em; }
-.calendar-header-actions { gap: 9px; }.calendar-view-switch { display: inline-flex; padding: 3px; border-radius: 10px; background: #F0F3F9; }.calendar-view-switch button { border: 0; border-radius: 6px; padding: 6px 10px; color: #8792A2; background: transparent; font: 700 11px 'Noto Sans TC', sans-serif; cursor: pointer; }.calendar-view-switch button.active { color: var(--blue); background: white; box-shadow: 0 3px 8px rgba(49,62,92,.12); }
-.calendar-weekdays { color: #9CA8BA; font-weight: 700; }.calendar-wd:first-child, .calendar-wd:last-child { color: var(--coral); }.calendar-grid { gap: 6px; }.calendar-cell { min-height: 98px; padding: 8px 6px 6px; border-radius: 14px; background: #FBFCFE; border: 1px solid #F0F2F7; }.calendar-cell:hover { background: #F4F6FF; border-color: #DCE2FA; transform: translateY(-1px); }.calendar-cell-selected { background: #EEF0FF !important; border-color: #98A7F1 !important; box-shadow: inset 0 0 0 1px #98A7F1; }.calendar-cell-holiday { background: #FFF4F1; color: #D9675D; }.calendar-cell-today { box-shadow: 0 0 0 2px #F4B26E, 0 5px 12px rgba(242,166,90,.12); border-color: #F4B26E; }.calendar-cell-topline { display: flex; align-items: center; justify-content: center; gap: 5px; }.calendar-cell-num { color: var(--ink); font-size: 13px; font-weight: 700; }.today-badge { padding: 2px 4px; border-radius: 6px; color: #FFFFFF; background: var(--coral); font-size: 11px; font-weight: 700; }.calendar-cell-dots { margin-top: 4px; }.dot { width: 6px; height: 6px; }.calendar-event-label { padding: 3px 4px; border-radius: 6px; font-size: 11px; font-weight: 700; }.calendar-event-label-range { background: #F1EEFF !important; }.calendar-event-more { font-weight: 700; }
-.week-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; align-items: start; }.week-column { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; min-width: 0; min-height: 310px; padding: 0; border: 1px solid #E9EDF5; border-radius: 14px; background: #FBFCFE; overflow: hidden; text-align: left; cursor: pointer; }.week-column:hover { border-color: #B9C5F7; transform: translateY(-2px); }.week-column-selected { border: 2px solid #8E9FF0; background: #F2F4FF; }.week-column-today { box-shadow: 0 0 0 2px #F4B26E; }.week-column-head { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 11px 6px 10px; color: #8490A3; background: #F1F4FA; font-size: 11px; }.week-column-head strong { color: var(--ink); font: 700 16px 'IBM Plex Mono', monospace; }.week-column-head em { color: var(--coral); font-size: 11px; font-style: normal; font-weight: 700; }.week-column-body { display: flex; flex: 1; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 7px; padding: 10px; }.week-class, .week-event { display: flex; flex-direction: column; gap: 3px; padding: 8px 8px 8px 10px; border-left: 4px solid; border-radius: 6px; background: #FFFFFF; box-shadow: 0 4px 9px rgba(49,62,92,.06); }.week-class b, .week-event b { overflow: hidden; color: var(--ink); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }.week-class small, .week-event small { overflow: hidden; color: var(--ink-soft); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }.week-empty { padding: 0 4px 12px; color: #B4BECC; font-size: 11px; text-align: center; }
-.section-heading-row { display: flex; align-items: end; justify-content: space-between; gap: 12px; margin: 24px 2px 9px; }.section-heading-row .section-label { margin: 0; }.section-count { padding: 5px 9px; border-radius: 999px; color: var(--blue); background: #EEF0FF; font: 700 10px 'IBM Plex Mono', monospace; }.empty-note-card { padding: 18px; border-radius: 14px; background: rgba(255,255,255,.72); border: 1px dashed #D7DFEC; }
-.class-card { position: relative; overflow: hidden; border: 0; box-shadow: var(--shadow-soft); transition: transform 180ms ease, box-shadow 180ms ease; }.class-card:hover { transform: translateY(-2px); box-shadow: var(--shadow-lift); }.class-card-vivid { min-height: 76px; padding: 16px 18px 16px 22px; background: #FFFFFF; }.class-card-ribbon { position: absolute; inset: 0 auto 0 0; width: 6px; }.class-card-title { color: var(--ink); }.class-card-sub { color: var(--ink-soft); }.class-card-time { color: #E28A46; }
-.calendar-events-panel, .form-card, .panel, .fee-card { border: 0; box-shadow: var(--shadow-soft); }.section-label, .form-title, .panel-title { color: var(--ink); }.section-label { font-size: 17px; }.btn-ghost:hover, .icon-btn:hover { border-color: #AAB7EF; color: var(--blue); background: #F5F6FF; }.icon-btn { border-color: #E0E6F0; background: #FFFFFF; }
-.form-card, .calendar-events-panel { border-radius: 18px; }.field input, .field select, .student-input { border-color: #E1E6F0; }.field input:focus, .field select:focus, .student-input:focus { outline: none; border-color: #91A0EE; box-shadow: 0 0 0 4px rgba(97,119,232,.12); }
-.toast { background: var(--ink); box-shadow: var(--shadow-lift); }.backup-warning { background: #FFF1D9; border-color: #F5D39B; }.detail-title { color: var(--ink); }.tab-active { color: var(--blue); border-bottom-color: var(--blue); }
-@media (max-width: 860px) { .topnav { gap: 12px; } }
-@media (max-width: 720px) { .view-pad { padding: 18px 12px 42px; }.calendar-shell { padding: 12px; }.calendar-header { align-items: flex-start; flex-direction: column; }.calendar-header-actions { width: 100%; flex-wrap: wrap; }.week-grid { overflow-x: auto; grid-template-columns: repeat(7, minmax(120px, 1fr)); padding-bottom: 6px; }.week-column { min-height: 260px; } }
-.lesson-videos-view{max-width:1120px}.lesson-videos-toolbar{display:flex;flex-wrap:wrap;gap:10px;margin:16px 0}.lesson-videos-toolbar label{display:grid;gap:5px;color:var(--ink-soft);font-size:12px;font-weight:700}.lesson-videos-toolbar input,.lesson-videos-toolbar select{min-height:36px;border:1px solid var(--line);border-radius:10px;background:#FFF;color:var(--ink);padding:7px 10px;font:inherit;font-size:13px}.lesson-video-list{display:grid;gap:12px}.lesson-video-card{background:#FFF;border:1px solid var(--line);border-radius:18px;padding:16px;box-shadow:var(--shadow-soft)}.lesson-video-card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}.lesson-video-card-head strong{display:block;color:var(--ink);font:700 16px 'IBM Plex Mono',monospace}.lesson-video-card-head span:not(.tag){display:block;color:var(--ink-soft);font-size:13px;margin-top:4px}.lesson-video-students{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:14px 0;color:var(--ink-soft);font-size:13px}.lesson-video-student{padding:5px 8px;border-radius:8px;background:#FFF1F0;color:#B34C47;font-weight:700}.lesson-video-form{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.lesson-video-form input{flex:1 1 360px;min-width:0;border:1px solid var(--line);border-radius:10px;padding:9px 11px;font:inherit;font-size:13px}.lesson-video-form a{color:var(--blue);font-size:13px;font-weight:700;text-decoration:none}.lesson-videos-message{margin:10px 0}
-@media (max-width:720px){.lesson-video-card{padding:13px}.lesson-video-card-head{flex-direction:column}.lesson-video-form input{flex-basis:100%}.lesson-video-form .btn-primary{width:100%}}
-/* student roster: the three kinds of row (current, new, stopped) share one column grid,
-   so name / school / group line up from row to row */
-.roster-row { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1fr) 340px; gap: 8px; align-items: center; padding: 6px 10px; margin-bottom: 6px; border-radius: 10px; }
-.roster-row > .student-input, .roster-row > .school-add-row { width: 100%; min-width: 0; flex: none; }
-.roster-row.student-row-inactive { background: #F1F1EE; }
-.roster-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; min-width: 0; }
-.roster-row:has(.confirm-inline) .roster-actions { grid-column: 1 / -1; }
-@media (max-width: 900px) {
-  .roster-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-  .roster-row > :first-child { grid-column: 1 / -1; }
-  .roster-actions { grid-column: 1 / -1; justify-content: flex-start; }
-}
-
-/* home: the date and a one-line summary instead of a banner */
-.today-head { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 18px; margin: 0 2px 14px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
-.today-head h1 { margin: 0; color: var(--ink); font-size: 22px; font-weight: 700; letter-spacing: 0; }
-.today-summary { display: flex; flex-wrap: wrap; gap: 2px 16px; color: var(--ink-soft); font-size: 13px; }
-.today-summary b { margin: 0 3px; color: var(--ink); font: 700 15px 'IBM Plex Mono', monospace; }
-.nav-pills { margin-left: auto; }
-
-/* subject tabs on the 平時考 / 段考 pages */
-.subject-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-.subject-tab-count { margin-left: 6px; font: 700 11px 'IBM Plex Mono', monospace; opacity: .75; }
-/* video link saving feedback */
-.video-save-note { min-width: 0; font-size: 12px; font-weight: 700; color: var(--ink-soft); }
-.video-save-note:empty { display: none; }
-.video-save-saved { color: #3F7D5C; }
-.video-save-error { color: var(--danger); }
-.field-error { margin-top: 4px; color: var(--danger); font-size: 12px; font-weight: 700; }
-${THEME_COMPONENTS_CSS}
-
-`;

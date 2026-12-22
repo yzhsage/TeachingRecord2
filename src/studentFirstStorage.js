@@ -64,11 +64,15 @@ function feesForClass(value, classId) {
    every class. Downloading e.g. the whole "attendance" list once instead of
    once per class keeps the first load fast and reliable. */
 const roots = new Map();
+const rootFetchedAt = new Map();
 
 async function readRoot(path) {
   if (roots.has(path)) return roots.get(path);
   const value = await readPath(path);
-  if (!roots.has(path)) roots.set(path, isObject(value) ? value : {});
+  if (!roots.has(path)) {
+    roots.set(path, isObject(value) ? value : {});
+    rootFetchedAt.set(path, Date.now());
+  }
   return roots.get(path);
 }
 
@@ -94,7 +98,10 @@ export function diffRows(current, next, belongs) {
 async function patchRoot(path, buildPatch, { fresh = false } = {}) {
   // fresh: download the list again first, so a change made on another device
   // since this tab last read it is not overwritten with an old copy.
-  if (fresh) roots.delete(path);
+  if (fresh) {
+    roots.delete(path);
+    rootFetchedAt.delete(path);
+  }
   const current = await readRoot(path);
   const patch = buildPatch(current);
   if (!Object.keys(patch).length) return;
@@ -106,6 +113,7 @@ async function patchRoot(path, buildPatch, { fresh = false } = {}) {
     await update(ref(db, path), patch);
   } catch (error) {
     roots.delete(path);
+    rootFetchedAt.delete(path);
     cache.clear();
     throw error;
   }
@@ -326,12 +334,22 @@ export async function loadRecordRoots() {
   return clone(Object.fromEntries(RECORD_ROOTS.map((path, index) => [path, values[index]])));
 }
 
-/** Forget the local copy so the next loadRecordRoots() downloads fresh data. */
-export function invalidateRecordRoots() {
-  for (const path of RECORD_ROOTS) roots.delete(path);
+/** Forget the local copy so the next loadRecordRoots() downloads fresh data.
+    When `maxAgeMs > 0`, roots fetched more recently than `maxAgeMs` are kept. */
+export function invalidateRecordRoots({ maxAgeMs = 0 } = {}) {
+  const now = Date.now();
+  for (const path of RECORD_ROOTS) {
+    if (maxAgeMs > 0) {
+      const fetchedAt = rootFetchedAt.get(path);
+      if (fetchedAt && now - fetchedAt <= maxAgeMs) continue;
+    }
+    roots.delete(path);
+    rootFetchedAt.delete(path);
+  }
 }
 
 export function clearStudentFirstCache() {
   cache.clear();
   roots.clear();
+  rootFetchedAt.clear();
 }

@@ -61,8 +61,9 @@ async function run() {
   setStatus({ state: "publishing", message: "" });
   try {
     // A second teacher tab may have changed Firebase after this tab's local
-    // root cache was populated. Always fetch fresh roots before publishing.
-    invalidateRecordRoots();
+    // root cache was populated. Fetch fresh roots when older than 10 seconds,
+    // avoiding redundant re-downloads right after initial startup.
+    invalidateRecordRoots({ maxAgeMs: 10000 });
     const roots = await loadRecordRoots();
     const check = publishSafetyCheck(roots);
     if (!check.ok) {
