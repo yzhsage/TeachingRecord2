@@ -18,6 +18,7 @@ import { activeSubjectTab, assessmentCapacity, assessmentSubjectTabs, buildScore
 import { ATTENDANCE_MODIFIER_STATUSES, ATTENDANCE_STATUSES, attendanceHasStatus, findAttendanceAnomalies, normalizeAttendanceStatus, serializeAttendanceStatus, summarizeAttendanceRecords, toggleAttendanceStatus, wholeDayAttendanceStatus } from "./attendance";
 import { DateField, TimeField } from "./DateTimeFields.jsx";
 import { normalizeVideoLink } from "./videoLink.js";
+import { friendlyError } from "./friendlyError.js";
 import { STATUS_STYLE, CHART_THEME } from "./theme.js";
 import "./app.css";
 import { WEEKDAYS as WEEKDAY_FULL, fmtDate, fmtDateShort, fmtDateRange, fmtTimeRange, ruleWeekLabel, twoCalendarMonthsAgo, weekdayLabel } from "./dateFormat.js";
@@ -339,23 +340,28 @@ function validateStoreValue(key, value) {
   return true;
 }
 
+const lastSaveErrors = new Map();
+
 async function saveKey(key, value) {
   if (!validateStoreValue(key, value)) {
     console.error("store validation failed", key);
+    lastSaveErrors.set(key, "資料格式不正確（請檢查分數、日期或金額欄位）");
     return false;
   }
   memoryCache.set(key, value);
   try {
     const sanitized = JSON.parse(JSON.stringify(value));
     await enqueueStudentFirstSave(key, sanitized);
+    lastSaveErrors.delete(key);
     return true;
   } catch (e) {
     console.error("firebase save failed", key, e);
+    lastSaveErrors.set(key, friendlyError(e, { fallback: "儲存失敗，請確認網路後再試。" }));
     return false;
   }
 }
 const pendingStudentFirstSaves = new Map();
-const SAVE_TIMEOUT_MS = 15000;
+const SAVE_TIMEOUT_MS = 30000;
 function withSaveTimeout(promise, key) {
   return Promise.race([
     promise,
@@ -426,14 +432,19 @@ function useCachedStore(key, fallback) {
 const dirtySaveKeys = new Set();
 const saveStatusMap = new Map();
 const saveStatusListeners = new Set();
+const saveToastListeners = new Set();
 
 function notifySaveStatus() {
   saveStatusListeners.forEach((fn) => fn());
 }
 
-function reportSaveStatus(key, status, retry) {
+function notifySaveToast(message) {
+  saveToastListeners.forEach((fn) => fn(message));
+}
+
+function reportSaveStatus(key, status, retry, errorMessage = "") {
   if (!status || status === "idle") saveStatusMap.delete(key);
-  else saveStatusMap.set(key, { status, retry });
+  else saveStatusMap.set(key, { status, retry, errorMessage });
   notifySaveStatus();
 }
 
@@ -445,15 +456,18 @@ function useGlobalSaveStatus() {
     return () => { saveStatusListeners.delete(fn); };
   }, []);
   const entries = Array.from(saveStatusMap.values());
-  if (entries.some((entry) => entry.status === "error")) {
+  const failed = entries.filter((entry) => entry.status === "error");
+  if (failed.length) {
+    const errorMessage = failed.map((entry) => entry.errorMessage).find(Boolean) || "";
     return {
       status: "error",
-      retry: () => entries.filter((entry) => entry.status === "error").forEach((entry) => entry.retry?.()),
+      errorMessage,
+      retry: () => failed.forEach((entry) => entry.retry?.(true)),
     };
   }
-  if (entries.some((entry) => entry.status === "saving")) return { status: "saving", retry: () => {} };
-  if (entries.some((entry) => entry.status === "saved")) return { status: "saved", retry: () => {} };
-  return { status: "idle", retry: () => {} };
+  if (entries.some((entry) => entry.status === "saving")) return { status: "saving", errorMessage: "", retry: () => {} };
+  if (entries.some((entry) => entry.status === "saved")) return { status: "saved", errorMessage: "", retry: () => {} };
+  return { status: "idle", errorMessage: "", retry: () => {} };
 }
 
 function deepEqual(a, b) {
@@ -489,9 +503,33 @@ function useDebouncedSave(value, key, ready, delay = 700) {
   const saveAttempt = useRef(0);
   const latestValue = useRef(value);
   const latestKey = useRef(key);
+  const mountedRef = useRef(true);
+  const manualRetryRef = useRef(false);
+  const retryRef = useRef(null);
   latestValue.current = value;
   latestKey.current = key;
-  const triggerRetry = () => setRetryToken((n) => n + 1);
+
+  retryRef.current = (fromManual = false) => {
+    if (mountedRef.current) {
+      manualRetryRef.current = Boolean(fromManual);
+      setRetryToken((n) => n + 1);
+      return;
+    }
+    const flushingKey = latestKey.current;
+    const flushingValue = latestValue.current;
+    reportSaveStatus(flushingKey, "saving", () => retryRef.current?.(true));
+    saveKey(flushingKey, flushingValue).then((ok) => {
+      if (ok) {
+        dirtySaveKeys.delete(flushingKey);
+        reportSaveStatus(flushingKey, "saved", () => retryRef.current?.(true));
+        if (fromManual) notifySaveToast("已重新儲存完成。");
+      } else {
+        const msg = lastSaveErrors.get(flushingKey) || "儲存失敗，請確認網路後再試。";
+        reportSaveStatus(flushingKey, "error", () => retryRef.current?.(true), msg);
+        if (fromManual) notifySaveToast(`重試失敗：${msg}`);
+      }
+    });
+  };
 
   useEffect(() => {
     if (!ready) return;
@@ -501,8 +539,10 @@ function useDebouncedSave(value, key, ready, delay = 700) {
       return;
     }
     if (deepEqual(value, lastSaved.current) && retryToken === 0) return;
+    const isManualRetry = manualRetryRef.current;
+    manualRetryRef.current = false;
     setStatus("saving");
-    reportSaveStatus(key, "saving", triggerRetry);
+    reportSaveStatus(key, "saving", () => retryRef.current?.(true));
     dirtySaveKeys.add(key);
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(async () => {
@@ -513,13 +553,16 @@ function useDebouncedSave(value, key, ready, delay = 700) {
       if (ok) {
         dirtySaveKeys.delete(key);
         lastSaved.current = value;
-        setStatus("saved");
-        reportSaveStatus(key, "saved", triggerRetry);
+        if (mountedRef.current) setStatus("saved");
+        reportSaveStatus(key, "saved", () => retryRef.current?.(true));
+        if (isManualRetry) notifySaveToast("已重新儲存完成。");
       } else {
-        setStatus("error");
-        reportSaveStatus(key, "error", triggerRetry);
+        const msg = lastSaveErrors.get(key) || "儲存失敗，請確認網路後再試。";
+        if (mountedRef.current) setStatus("error");
+        reportSaveStatus(key, "error", () => retryRef.current?.(true), msg);
+        if (isManualRetry) notifySaveToast(`重試失敗：${msg}`);
       }
-    }, delay);
+    }, isManualRetry ? 0 : delay);
     // Only clears the pending timer so a fresh one can be scheduled on
     // the next change — does NOT run on real unmount discarding data,
     // that's handled by the separate effect below.
@@ -531,40 +574,49 @@ function useDebouncedSave(value, key, ready, delay = 700) {
   // unmounts (e.g. switching tabs right after an edit) so a quick edit
   // is never silently dropped just because the debounce hadn't fired yet.
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       if (timer.current) {
         clearTimeout(timer.current);
         timer.current = null;
         const flushingKey = latestKey.current;
         const flushingValue = latestValue.current;
-        const retryFlush = () => {
-          reportSaveStatus(flushingKey, "saving", retryFlush);
-          saveKey(flushingKey, flushingValue).then((ok) => {
-            if (ok) dirtySaveKeys.delete(flushingKey);
-            reportSaveStatus(flushingKey, ok ? "saved" : "error", retryFlush);
-          });
-        };
         saveKey(flushingKey, flushingValue).then((ok) => {
-          if (ok) dirtySaveKeys.delete(flushingKey);
-          reportSaveStatus(flushingKey, ok ? "saved" : "error", retryFlush);
+          if (ok) {
+            dirtySaveKeys.delete(flushingKey);
+            reportSaveStatus(flushingKey, "saved", () => retryRef.current?.(true));
+          } else {
+            const msg = lastSaveErrors.get(flushingKey) || "儲存失敗，請確認網路後再試。";
+            reportSaveStatus(flushingKey, "error", () => retryRef.current?.(true), msg);
+          }
         });
-      } else {
+      } else if (saveStatusMap.get(latestKey.current)?.status !== "error") {
         dirtySaveKeys.delete(latestKey.current);
       }
     };
   }, []);
 
-  return { status, retry: triggerRetry };
+  return { status, retry: () => retryRef.current?.(true) };
 }
 
 /* ------------------------------------------------------------------ */
 /* Small shared UI bits                                                 */
 /* ------------------------------------------------------------------ */
 
-function SaveIndicator({ status, onRetry }) {
+function SaveIndicator({ status, onRetry, errorMessage }) {
   if (!status || status === "idle") return null;
   if (status === "error") {
-    return <button type="button" className="save-indicator save-indicator-error" onClick={onRetry}>儲存失敗，點此重試</button>;
+    return (
+      <button
+        type="button"
+        className="save-indicator save-indicator-error"
+        onClick={onRetry}
+        title={errorMessage ? `${errorMessage}（點此重試）` : "點此重新儲存"}
+      >
+        儲存失敗，點此重試
+      </button>
+    );
   }
   return <span className="save-indicator">{status === "saving" ? "儲存中…" : "✓ 已儲存"}</span>;
 }
@@ -609,7 +661,7 @@ function ConfirmAction({ onConfirm, label, confirmText, children }) {
 function Toast({ message, onClose }) {
   if (!message) return null;
   return (
-    <div className="toast">
+    <div className="toast" role="status" aria-live="polite">
       <span>{message}</span>
       <button onClick={onClose} aria-label="關閉" title="關閉"><X size={14} /></button>
     </div>
@@ -670,6 +722,18 @@ export default function App() {
 
   useDebouncedSave(classes, "classIndex", ready);
   useDebouncedSave(studentIndex, "studentIndex", studentIndexReady);
+
+  useEffect(() => {
+    const fn = (msg) => setToast(msg);
+    saveToastListeners.add(fn);
+    return () => { saveToastListeners.delete(fn); };
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return undefined;
+    const timer = setTimeout(() => setToast(null), 5000);
+    return () => clearTimeout(timer);
+  }, [toast]);
 
   useEffect(() => {
     const onBeforeUnload = (event) => {
@@ -1177,7 +1241,7 @@ function TopNav({ view, setView, backupOverdue, onToggleBackup }) {
         <button className={"pill nav-pill" + (view === "videos" ? " pill-active" : "")} onClick={() => setView("videos")}><Video size={15} />上課影片</button>
       </nav>
       <div className="topnav-actions">
-        <SaveIndicator status={saveStatus.status} onRetry={saveStatus.retry} />
+        <SaveIndicator status={saveStatus.status} onRetry={saveStatus.retry} errorMessage={saveStatus.errorMessage} />
         <button className={"pill utility-pill" + (backupOverdue ? " pill-warning" : "")} onClick={onToggleBackup} title="資料備份">備份{backupOverdue ? " · 待處理" : ""}</button>
         <button className="pill utility-pill logout-pill" onClick={() => signOut(auth)} title="登出">登出</button>
       </div>
