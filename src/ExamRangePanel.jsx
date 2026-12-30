@@ -44,7 +44,9 @@ export default function ExamRangePanel({ cls, date, schools, events }) {
 
   const current = examTermOf(date);
   const term = picked || current;
-  const terms = [...new Set([...Object.values(entries).map((item) => item.term), current, nextExamTerm(current), term])]
+  const year = current.split("-")[0];
+  const thisYear = [1, 2].flatMap((half) => [1, 2, 3].map((nth) => `${year}-${half}-${nth}`));
+  const terms = [...new Set([...Object.values(entries).map((item) => item.term), ...thisYear, nextExamTerm(current), term])]
     .sort((a, b) => b.localeCompare(a));
   const split = (cls.subjects || []).length > 0;
   const subjects = split ? cls.subjects : [cls.subject || ""];
