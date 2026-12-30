@@ -1714,7 +1714,7 @@ function ClassDetail({ cls, allClasses, onNavigateClass, tab, setTab, jumpDate, 
         <IconBtn onClick={() => goAdjacent(prevAdj)} disabled={!prevAdj} title={prevAdj ? `上一個上課班級：${prevAdj.cls.name}` : "沒有其他班級"}><ChevronLeft size={18} /></IconBtn>
         <div className="detail-title-wrap">
           <div className="detail-title">{cls.name}</div>
-          <div className="detail-sub">{cls.subject}{cls.grade ? ` · ${cls.grade}` : ""}</div>
+          <div className="detail-sub">{cls.subject}{cls.grade ? ` · ${cls.grade}` : ""} · 現有 {activeStudentCount(cls)} 人</div>
           <div className="detail-schedule">
             {scheduleLines(cls).map((line, i) => (
               <div className="detail-schedule-line" key={i}>
