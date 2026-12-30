@@ -561,3 +561,10 @@ button:focus-visible, a:focus-visible, select:focus-visible, input:focus-visible
   .auth-input, .so-search, .so-select, .sc-attendance-filters input, .sc-attendance-filters select,
   .matrix-input, .matrix-input-sub, .assessment-name-input, .assessment-range-input { font-size: 16px; }
 }
+
+/* 段考範圍 */
+.exam-range summary { cursor: pointer; font-weight: 700; }
+.exam-range summary .section-hint { margin-left: 8px; font-weight: 400; }
+.exam-range select { margin-top: 10px; }
+.exam-range-school { display: grid; gap: 6px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+.exam-range-state { margin-left: 8px; font-style: normal; }

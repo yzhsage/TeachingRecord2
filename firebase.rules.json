@@ -34,6 +34,10 @@
       ".read": "auth != null && auth.token.email == 'yzhsage@gmail.com'",
       ".write": "auth != null && auth.token.email == 'yzhsage@gmail.com'"
     },
+    "examRanges": {
+      ".read": "auth != null && auth.token.email == 'yzhsage@gmail.com'",
+      ".write": "auth != null && auth.token.email == 'yzhsage@gmail.com'"
+    },
     "meta": {
       ".read": "auth != null && auth.token.email == 'yzhsage@gmail.com'",
       ".write": "auth != null && auth.token.email == 'yzhsage@gmail.com'"

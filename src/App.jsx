@@ -12,6 +12,9 @@ import { db, auth } from "./firebase";
 import { cleanupOrphanStudentProfiles, deleteClassRecordsFromStorage, loadStudentFirstKey, removeStudentEnrollmentFromStorage, saveStudentFirstKey } from "./studentFirstStorage";
 import { mergeClassLists } from "./classSync.js";
 import StudentOverview from "./StudentOverview.jsx";
+import ExamRangePanel from "./ExamRangePanel.jsx";
+import { ref as dbRef, update as dbUpdate } from "firebase/database";
+import { readPath } from "./firebaseRead";
 import { startPortalAutoPublish } from "./portalPublish";
 import { eventTypeMeta, eventDates, eventsOnDate, isContinuousEvent, normalizeEvent } from "./calendar";
 import { activeSubjectTab, assessmentCapacity, assessmentSubjectTabs, buildScoreDistribution, columnsOfSubject, compareAssessmentColumns, enrolledForColumn, median, numericScore, scoreBand, scoreDelta, scorePercent, studentsEnrolledOnDate, updateAssessmentColumn } from "./assessment";
@@ -897,7 +900,11 @@ export default function App() {
           fee: c.hasFee ? await loadKey(`fee:${c.id}`, { charges: [] }) : null,
         };
       }
+      let examRanges = null;
+      let rangesFailed = false;
+      try { examRanges = await readPath("examRanges", "段考範圍"); } catch { rangesFailed = true; }
       const bundle = {
+        examRanges: examRanges || {},
         schemaVersion: 2,
         exportedAt: new Date().toISOString(),
         classIndex: classes,
@@ -918,7 +925,7 @@ export default function App() {
       const backupMarked = await saveKey("lastBackupAt", nowIso);
       if (backupMarked) {
         setLastBackupAt(nowIso);
-        setToast("備份檔案已下載。");
+        setToast(rangesFailed ? "備份已下載，但段考範圍讀取失敗、未包含在內。" : "備份檔案已下載。");
       } else {
         setToast("備份已下載，但備份時間未同步，請稍後再試。");
       }
@@ -967,6 +974,9 @@ export default function App() {
       }
       if (mergedEvents) {
         writes.push(saveKey("calendar:events", mergedEvents));
+      }
+      if (isRecord(bundle.examRanges) && Object.keys(bundle.examRanges).length) {
+        writes.push(dbUpdate(dbRef(db, "examRanges"), bundle.examRanges).then(() => true, () => false));
       }
       const results = await Promise.all(writes);
       if (results.some((ok) => !ok)) {
@@ -1110,6 +1120,7 @@ export default function App() {
           onArchive={(archived) => updateClass(selectedClass.id, (c) => ({ ...c, archived }))}
           onPurgeStudent={(studentId) => purgeStudentRecords(selectedClass.id, studentId, selectedClass.hasFee)}
           studentIndex={studentIndex}
+          calendarEvents={calendarEvents}
         />
       )}
     </Shell>
@@ -1671,7 +1682,7 @@ function NewClassForm({ onCancel, onCreate }) {
 /* Class detail                                                        */
 /* ------------------------------------------------------------------ */
 
-function ClassDetail({ cls, allClasses, onNavigateClass, tab, setTab, jumpDate, setJumpDate, knownSchools, studentIndex, onBack, onUpdateClass, onArchive, onPurgeStudent }) {
+function ClassDetail({ cls, allClasses, onNavigateClass, tab, setTab, jumpDate, setJumpDate, knownSchools, studentIndex, calendarEvents, onBack, onUpdateClass, onArchive, onPurgeStudent }) {
   const [visitedTabs, setVisitedTabs] = useState(() => new Set([tab]));
   useEffect(() => {
     setVisitedTabs(new Set([tab]));
@@ -1729,7 +1740,7 @@ function ClassDetail({ cls, allClasses, onNavigateClass, tab, setTab, jumpDate, 
 
       {visitedTabs.has("attendance") && (
         <div style={{ display: tab === "attendance" ? "block" : "none" }}>
-          <AttendanceTab key={cls.id + ":attendance"} cls={cls} date={jumpDate} setDate={setJumpDate} onUpdateClass={onUpdateClass} studentIndex={studentIndex} />
+          <AttendanceTab key={cls.id + ":attendance"} cls={cls} date={jumpDate} setDate={setJumpDate} onUpdateClass={onUpdateClass} studentIndex={studentIndex} calendarEvents={calendarEvents} />
         </div>
       )}
       {visitedTabs.has("quiz") && (
@@ -1814,7 +1825,7 @@ function AttendanceStatusEditor({ studentName, value, onChange, onSave, onClear,
   );
 }
 
-function AttendanceTab({ cls, date, setDate, onUpdateClass, studentIndex }) {
+function AttendanceTab({ cls, date, setDate, onUpdateClass, studentIndex, calendarEvents }) {
   const [cancelOpen, setCancelOpen] = useState(false);
   const [cancelReason, setCancelReason] = useState("");
   const [addOpen, setAddOpen] = useState(false);
@@ -2048,6 +2059,9 @@ function AttendanceTab({ cls, date, setDate, onUpdateClass, studentIndex }) {
               <button className="btn-primary btn-sm" onClick={confirmAdd}>確定新增本次上課</button>
             </div>
           )}
+
+          <ExamRangePanel cls={cls} date={date} events={calendarEvents}
+            schools={[...new Set(cls.students.filter((s) => getMembership(s) !== "stopped").map((s) => studentDisplay(s, studentIndex, cls).school).filter(Boolean))].sort((a, b) => a.localeCompare(b, "zh-Hant"))} />
 
           <label className="field" style={{ marginTop: 10 }}>
             <span>教學日誌（離開欄位後儲存）</span>
