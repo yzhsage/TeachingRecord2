@@ -99,14 +99,14 @@ export default function Dashboard({ classes, calendarEvents, loadDashboardData, 
             {missingVideos.slice(0, 5).map(({ cls, date, absent }) => (
               <button key={`${cls.id}|${date}`} className="dash-todo" onClick={() => onNavigate("videos")}>
                 <Video size={17} />
-                <span className="dash-todo-main"><strong>{cls.name} 缺課影片未填</strong><small>{fmtDateShort(date)} · {absent.join("、")}</small></span>
+                <span className="dash-todo-main"><strong>{cls.name} 上課影片未填</strong><small>{fmtDateShort(date)} · {absent.join("、")}</small></span>
                 <span className="dash-todo-go">填連結</span>
               </button>
             ))}
             {missingVideos.length > 5 && (
               <button className="dash-todo" onClick={() => onNavigate("videos")}>
                 <Video size={17} />
-                <span className="dash-todo-main"><strong>還有 {missingVideos.length - 5} 次缺課影片未填</strong><small>近兩個月共 {missingVideos.length} 次</small></span>
+                <span className="dash-todo-main"><strong>還有 {missingVideos.length - 5} 次上課影片未填</strong><small>近兩個月共 {missingVideos.length} 次</small></span>
                 <span className="dash-todo-go">全部查看</span>
               </button>
             )}

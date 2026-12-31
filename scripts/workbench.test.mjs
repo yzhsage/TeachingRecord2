@@ -61,6 +61,11 @@ test("missingVideoRows only lists absences without a video link", () => {
   assert.equal(rows.length, 1);
   map.c1["2026-12-24"].videoNone = true;
   assert.equal(missingVideoRows([cls], map, "2026-11-01", today).length, 0);
+  // 早退／遲到也需要補影片
+  map.c1["2026-12-31"] = { records: { s1: ["出席", "早退"], s2: ["出席", "遲到"] } };
+  const partial = missingVideoRows([cls], map, "2026-11-01", today);
+  assert.equal(partial.length, 1);
+  assert.deepEqual(partial[0].absent, ["小明", "小華"]);
   assert.deepEqual(rows[0].absent, ["小明"]);
 });
 

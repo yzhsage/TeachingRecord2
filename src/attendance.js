@@ -4,6 +4,12 @@ export const ATTENDANCE_BASE_STATUSES = ["出席", "請假", "曠課", "延課",
 export const ATTENDANCE_MODIFIER_STATUSES = ["遲到", "早退"];
 export const ATTENDANCE_STATUSES = [...ATTENDANCE_BASE_STATUSES.slice(0, 3), ...ATTENDANCE_MODIFIER_STATUSES, ...ATTENDANCE_BASE_STATUSES.slice(3)];
 export const COUNTED_ATTENDANCE_BASE_STATUSES = ["出席", "請假", "曠課"];
+/* Missed some or all of the lesson, so the day's recording matters:
+   full absence plus late arrival / early leave. */
+export const VIDEO_NEEDED_STATUSES = ["請假", "曠課", "遲到", "早退"];
+export function needsLessonVideo(value) {
+  return normalizeAttendanceStatus(value).some((item) => VIDEO_NEEDED_STATUSES.includes(item));
+}
 
 function rawStatusTokens(value) {
   if (Array.isArray(value)) return value.flatMap(rawStatusTokens);

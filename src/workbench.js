@@ -3,7 +3,7 @@
    attendance, fees, calendar events, exam ranges) — no new storage. */
 
 import { eventDates } from "./calendar.js";
-import { normalizeAttendanceStatus } from "./attendance.js";
+import { needsLessonVideo, normalizeAttendanceStatus } from "./attendance.js";
 import { examRangeCombosForClass, examRangeKey, examTermLabel, examTermOf, rangeTextFor } from "./examRange.js";
 import { addDays, daysBetween, getSessionInfo } from "./schedule.js";
 import { membershipAtDate } from "./students.js";
@@ -78,7 +78,7 @@ export function unmarkedSessions(classes, attendanceMap, events, today, lookback
   return rows.sort((a, b) => b.date.localeCompare(a.date) || a.cls.name.localeCompare(b.cls.name, "zh-Hant"));
 }
 
-/** Absences (請假／曠課) in [from, to] whose day has no video link yet. */
+/** Missed-lesson records （請假／曠課／遲到／早退） in [from, to] with no video link yet. */
 export function missingVideoRows(classes, attendanceMap, from, to) {
   const rows = [];
   for (const cls of classes) {
@@ -86,7 +86,7 @@ export function missingVideoRows(classes, attendanceMap, from, to) {
     for (const [date, day] of Object.entries(data)) {
       if (date < from || date > to || day?.videoUrl || day?.videoNone) continue;
       const absent = Object.entries(day?.records || {})
-        .filter(([, v]) => normalizeAttendanceStatus(v).some((x) => x === "請假" || x === "曠課"))
+        .filter(([, v]) => needsLessonVideo(v))
         .map(([studentId]) => (cls.students || []).find((s) => s.id === studentId)?.name || studentId);
       if (absent.length) rows.push({ cls, date, absent });
     }

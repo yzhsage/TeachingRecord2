@@ -21,7 +21,7 @@ import { readPath } from "./firebaseRead";
 import { startPortalAutoPublish } from "./portalPublish";
 import { eventTypeMeta, eventDates, eventsOnDate, isContinuousEvent, normalizeEvent } from "./calendar";
 import { activeSubjectTab, assessmentCapacity, assessmentSubjectTabs, buildScoreDistribution, columnsOfSubject, compareAssessmentColumns, enrolledForColumn, median, numericScore, scoreBand, scoreDelta, scorePercent, studentsEnrolledOnDate, updateAssessmentColumn } from "./assessment";
-import { ATTENDANCE_MODIFIER_STATUSES, ATTENDANCE_STATUSES, attendanceHasStatus, findAttendanceAnomalies, normalizeAttendanceStatus, serializeAttendanceStatus, summarizeAttendanceRecords, toggleAttendanceStatus, wholeDayAttendanceStatus } from "./attendance";
+import { ATTENDANCE_MODIFIER_STATUSES, ATTENDANCE_STATUSES, attendanceHasStatus, findAttendanceAnomalies, needsLessonVideo, normalizeAttendanceStatus, VIDEO_NEEDED_STATUSES, serializeAttendanceStatus, summarizeAttendanceRecords, toggleAttendanceStatus, wholeDayAttendanceStatus } from "./attendance";
 import { DateField, TimeField } from "./DateTimeFields.jsx";
 import { normalizeVideoLink } from "./videoLink.js";
 import { friendlyError } from "./friendlyError.js";
@@ -1138,8 +1138,8 @@ function LessonVideosView({ classes, studentIndex }) {
   const rows = useMemo(() => classes.flatMap((cls) => {
     if (selectedClass !== "all" && cls.id !== selectedClass) return [];
     const data = datasets[cls.id] || {};
-    return Object.entries(data).filter(([date, day]) => date >= from && date <= to && day?.records && Object.values(day.records).some((value) => normalizeAttendanceStatus(value).some((item) => item === "請假" || item === "曠課"))).map(([date, day]) => {
-      const absent = Object.entries(day.records || {}).filter(([, value]) => normalizeAttendanceStatus(value).some((item) => item === "請假" || item === "曠課"));
+    return Object.entries(data).filter(([date, day]) => date >= from && date <= to && day?.records && Object.values(day.records).some((value) => needsLessonVideo(value))).map(([date, day]) => {
+      const absent = Object.entries(day.records || {}).filter(([, value]) => needsLessonVideo(value));
       return { cls, date, day, absent, key: `${cls.id}|${date}` };
     });
   }).sort((a, b) => b.date.localeCompare(a.date) || a.cls.name.localeCompare(b.cls.name, "zh-Hant")), [classes, datasets, selectedClass, from, to]);
@@ -1205,11 +1205,11 @@ function LessonVideosView({ classes, studentIndex }) {
   }
 
   return <div className="view-pad lesson-videos-view">
-    <div className="section-head"><div><h2 className="page-title">上課影片</h2><div className="section-hint">請假、曠課紀錄；影片連結即該日的錄影連結。沒錄影的日子按「本日無錄影」，工作台就不再提醒。</div></div><span className="tag tag-muted">{rows.length} 筆</span></div>
+    <div className="section-head"><div><h2 className="page-title">上課影片</h2><div className="section-hint">請假、曠課、遲到、早退紀錄；影片連結即該日的錄影連結。沒錄影的日子按「本日無錄影」，工作台就不再提醒。</div></div><span className="tag tag-muted">{rows.length} 筆</span></div>
     <div className="lesson-videos-toolbar"><label>開始日期<DateField value={from} onChange={setFrom} clearable placeholder="不限開始日" aria-label="開始日期" /></label><label>結束日期<DateField value={to} onChange={setTo} clearable placeholder="不限結束日" aria-label="結束日期" /></label><label>班級<select value={selectedClass} onChange={(e) => setSelectedClass(e.target.value)}><option value="all">全部班級</option>{classes.map((cls) => <option key={cls.id} value={cls.id}>{cls.name}</option>)}</select></label></div>
     {status === "loading" && <div className="empty-note">讀取中…</div>}
     {status === "error" && <div className="load-error-banner">讀取失敗，請重新整理。</div>}
-    {status === "ready" && !rows.length && <div className="empty-note">此期間沒有缺課紀錄。</div>}
+    {status === "ready" && !rows.length && <div className="empty-note">此期間沒有需要補影片的紀錄。</div>}
     {status === "ready" && rows.length > 0 && <div className="lesson-video-list">{rows.map((row) => <LessonVideoRow key={row.key} row={row} studentIndex={studentIndex} status={rowStatus[row.key]} onSave={saveVideo} onVideoNone={saveVideoNone} />)}</div>}
   </div>;
 }
@@ -1222,7 +1222,7 @@ function LessonVideoRow({ row, studentIndex, status, onSave, onVideoNone }) {
   const dirty = value.trim() !== savedUrl;
   const note = state === "saving" ? "儲存中…" : state === "saved" ? "✓ 已儲存" : state === "error" ? status.message : dirty ? "尚未儲存" : "";
   const safeSaved = /^https?:\/\//i.test(savedUrl) ? savedUrl : "";
-  return <article className="lesson-video-card"><div className="lesson-video-card-head"><div><strong>{formatDisplay(row.date)}</strong><span>{row.cls.name}</span></div><span className={savedUrl || row.day.videoNone ? "tag tag-good" : "tag tag-warn"}>{savedUrl ? "已填影片" : row.day.videoNone ? "本日無錄影" : "尚未填寫"}</span></div><div className="lesson-video-students"><span>缺課學生：</span>{row.absent.map(([studentId, raw]) => { const student = row.cls.students.find((item) => item.id === studentId); const display = student ? studentDisplay(student, studentIndex, row.cls) : { name: studentId }; return <span className="lesson-video-student" key={studentId}>{display.name}（{normalizeAttendanceStatus(raw).filter((item) => item === "請假" || item === "曠課").join("、")}）</span>; })}</div><div className="lesson-video-form"><input type="url" value={value} onChange={(e) => setValue(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); onSave(row, value); } }} placeholder="貼上影片連結" /><button className="btn-primary btn-sm" disabled={state === "saving"} onClick={() => onSave(row, value)}>{state === "saving" ? "儲存中…" : state === "error" ? "重試" : "儲存連結"}</button>{safeSaved && <a href={safeSaved} target="_blank" rel="noreferrer">開啟影片</a>}{!savedUrl && <button className="btn-ghost btn-sm" disabled={state === "saving"} onClick={() => onVideoNone(row, !row.day.videoNone)}>{row.day.videoNone ? "取消無錄影標記" : "本日無錄影"}</button>}<span className={`video-save-note${state ? ` video-save-${state}` : ""}`} role="status" aria-live="polite">{note}</span></div></article>;
+  return <article className="lesson-video-card"><div className="lesson-video-card-head"><div><strong>{formatDisplay(row.date)}</strong><span>{row.cls.name}</span></div><span className={savedUrl || row.day.videoNone ? "tag tag-good" : "tag tag-warn"}>{savedUrl ? "已填影片" : row.day.videoNone ? "本日無錄影" : "尚未填寫"}</span></div><div className="lesson-video-students"><span>需要影片的學生：</span>{row.absent.map(([studentId, raw]) => { const student = row.cls.students.find((item) => item.id === studentId); const display = student ? studentDisplay(student, studentIndex, row.cls) : { name: studentId }; return <span className="lesson-video-student" key={studentId}>{display.name}（{normalizeAttendanceStatus(raw).filter((item) => VIDEO_NEEDED_STATUSES.includes(item)).join("、")}）</span>; })}</div><div className="lesson-video-form"><input type="url" value={value} onChange={(e) => setValue(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); onSave(row, value); } }} placeholder="貼上影片連結" /><button className="btn-primary btn-sm" disabled={state === "saving"} onClick={() => onSave(row, value)}>{state === "saving" ? "儲存中…" : state === "error" ? "重試" : "儲存連結"}</button>{safeSaved && <a href={safeSaved} target="_blank" rel="noreferrer">開啟影片</a>}{!savedUrl && <button className="btn-ghost btn-sm" disabled={state === "saving"} onClick={() => onVideoNone(row, !row.day.videoNone)}>{row.day.videoNone ? "取消無錄影標記" : "本日無錄影"}</button>}<span className={`video-save-note${state ? ` video-save-${state}` : ""}`} role="status" aria-live="polite">{note}</span></div></article>;
 }
 
 /* ------------------------------------------------------------------ */
