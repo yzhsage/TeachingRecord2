@@ -5,7 +5,7 @@ import { eventDates } from "./calendar";
 import { fmtDateShort } from "./dateFormat.js";
 import { examRangeKey, examTermLabel, examTermOf, nextExamTerm } from "./examRange.js";
 
-function RangeField({ label, ariaLabel, saved, disabled, onSave }) {
+export function RangeField({ label, ariaLabel, saved, disabled, onSave }) {
   const [draft, setDraft] = useState(saved);
   const [state, setState] = useState("");
   const dirty = useRef(false);

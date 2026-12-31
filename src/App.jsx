@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo } from "react";
 import {
   ChevronLeft, ChevronRight, Plus, X, ArrowLeft, Archive, ArchiveRestore,
-  Users, ClipboardList, GraduationCap, Wallet, Settings2, CalendarDays, Video,
+  Users, ClipboardList, GraduationCap, Wallet, Settings2, CalendarDays, Video, LayoutDashboard, CalendarClock,
   Trash2, Pencil, CircleDot, Clock, BadgeCheck, Check
 } from "lucide-react";
 import {
@@ -12,6 +12,9 @@ import { db, auth } from "./firebase";
 import { cleanupOrphanStudentProfiles, deleteClassRecordsFromStorage, loadStudentFirstKey, removeStudentEnrollmentFromStorage, saveStudentFirstKey } from "./studentFirstStorage";
 import { mergeClassLists } from "./classSync.js";
 import StudentOverview from "./StudentOverview.jsx";
+import Dashboard from "./Dashboard.jsx";
+import ExamZone from "./ExamZone.jsx";
+import { activeStudentCount, addDays, fromDateStr, getSessionInfo, hasSessionRecord, isClassDay, isSessionDay, toDateStr, todayStr, weekdayOf } from "./schedule.js";
 import ExamRangePanel from "./ExamRangePanel.jsx";
 import { ref as dbRef, update as dbUpdate } from "firebase/database";
 import { readPath } from "./firebaseRead";
@@ -39,25 +42,6 @@ const STUDENT_GROUPS = ["", "數A", "數B"];
 /* Date helpers                                                        */
 /* ------------------------------------------------------------------ */
 
-function toDateStr(d) {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
-}
-function fromDateStr(s) {
-  const [y, m, d] = s.split("-").map(Number);
-  return new Date(y, m - 1, d);
-}
-function addDays(dateStr, n) {
-  const d = fromDateStr(dateStr);
-  d.setDate(d.getDate() + n);
-  return toDateStr(d);
-}
-function todayStr() { return toDateStr(new Date()); }
-function weekdayOf(dateStr) { return fromDateStr(dateStr).getDay(); }
-function formatDisplay(dateStr) { return fmtDateShort(dateStr); }
-function genId() { return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`; }
 function parseTimeMinutes(t) {
   if (!t) return Infinity;
   const [h, m] = t.split(":").map(Number);
@@ -85,46 +69,6 @@ function fmtNum(n) {
 /* ------------------------------------------------------------------ */
 
 function formatTimeRange(startTime, endTime) { return fmtTimeRange(startTime, endTime); }
-function getSessionInfo(cls, dateStr) {
-  const overrides = cls.overrides || [];
-  const ov = overrides.find((o) => o.date === dateStr);
-  if (ov) {
-    if (ov.action === "add") return { scheduled: true, startTime: ov.time || "", endTime: ov.endTime || "", time: formatTimeRange(ov.time, ov.endTime) };
-    return { scheduled: false, startTime: "", endTime: "", time: "" };
-  }
-  const wd = weekdayOf(dateStr);
-  for (const rule of cls.scheduleRules || []) {
-    if (rule.effectiveFrom && dateStr < rule.effectiveFrom) continue;
-    if (rule.effectiveTo && dateStr > rule.effectiveTo) continue;
-    if (Number(rule.dayOfWeek) !== wd) continue;
-    if (Number(rule.interval) === 2) {
-      const anchor = rule.anchorDate || rule.effectiveFrom;
-      if (!anchor) continue;
-      const diffDays = Math.round((fromDateStr(dateStr) - fromDateStr(anchor)) / 86400000);
-      if (diffDays % 14 !== 0) continue;
-      return { scheduled: true, startTime: rule.startTime || "", endTime: rule.endTime || "", time: formatTimeRange(rule.startTime, rule.endTime) };
-    }
-    return { scheduled: true, startTime: rule.startTime || "", endTime: rule.endTime || "", time: formatTimeRange(rule.startTime, rule.endTime) };
-  }
-  return { scheduled: false, startTime: "", endTime: "", time: "" };
-}
-function isClassDay(cls, dateStr) { return getSessionInfo(cls, dateStr).scheduled; }
-/* Does this attendance blob have anything recorded for dateStr? */
-function hasSessionRecord(attendanceData, dateStr) {
-  const day = attendanceData && attendanceData[dateStr];
-  return !!(day && (Object.keys(day.records || {}).length > 0 || day.content));
-}
-/* THE single source of truth for "did/does this class have a session
-   on this date": true if it matches the current schedule rules, OR if
-   there's already attendance recorded for it. Every place that needs
-   to answer that question — the calendar dots, the day's class list,
-   the attendance-tab badge, and the nav-arrow boundary — must call
-   this (or findAdjacentClassDay, which uses it) rather than checking
-   isClassDay directly, so a later schedule-rule edit can never hide
-   older real history again. */
-function isSessionDay(cls, dateStr, attendanceData) {
-  return isClassDay(cls, dateStr) || hasSessionRecord(attendanceData, dateStr);
-}
 function findAdjacentClassDay(cls, dateStr, direction, attendanceData) {
   let d = dateStr;
   const recordedDates = attendanceData ? Object.keys(attendanceData).filter((k) => hasSessionRecord(attendanceData, k)) : [];
@@ -265,14 +209,6 @@ function getMembership(s) {
   if (isStoppedAt(s, todayStr())) return "stopped";
   return "active";
 }
-/* Number of students currently enrolled (試聽生 + 班內生), excluding
-   anyone marked 停班 — this is what should show as "N 位學生" anywhere
-   in the UI, as opposed to cls.students.length which also counts
-   students who have since left the class. */
-function activeStudentCount(cls) {
-  return (cls.students || []).filter((s) => getMembership(s) !== "stopped").length;
-}
-
 function isStudentOnAttendanceList(student, dateStr, attendanceData) {
   const membership = membershipAtDate(student, dateStr, attendanceData);
   return membership === "trial" || membership === "active";
@@ -678,13 +614,13 @@ function Toast({ message, onClose }) {
 export default function App() {
   const [ready, setReady] = useState(false);
   const [classes, setClassesRaw] = useState([]);
-  const [view, setView] = useState("today");
+  const [view, setView] = useState("dashboard");
   const [selectedId, setSelectedId] = useState(null);
   const [selectedTab, setSelectedTab] = useState("attendance");
   const [jumpDate, setJumpDate] = useState(todayStr());
   const [showArchived, setShowArchived] = useState(false);
   const [toast, setToast] = useState(null);
-  const [returnView, setReturnView] = useState("today");
+  const [returnView, setReturnView] = useState("dashboard");
   const [backupOpen, setBackupOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [lastBackupAt, setLastBackupAt] = useState(undefined); // undefined = still loading
@@ -1079,6 +1015,25 @@ export default function App() {
           </div>
         </div>
       )}
+      {view === "dashboard" && (
+        <Dashboard
+          classes={classes.filter((c) => !c.archived)}
+          calendarEvents={allCalendarEvents}
+          loadRecord={loadKey}
+          onOpenClass={openClass}
+          onNavigate={setView}
+          backupOverdue={backupOverdue}
+          daysSinceBackup={daysSinceBackup}
+          onOpenBackup={() => setBackupOpen(true)}
+        />
+      )}
+      {view === "exams" && (
+        <ExamZone
+          classes={classes.filter((c) => !c.archived)}
+          calendarEvents={allCalendarEvents}
+          onToast={setToast}
+        />
+      )}
       {view === "today" && (
         <TodayView
           classes={classes.filter((c) => !c.archived)}
@@ -1246,7 +1201,9 @@ function TopNav({ view, setView, backupOverdue, onToggleBackup }) {
         </div>
       </div>
       <nav className="nav-pills" aria-label="主要導覽">
+        <button className={"pill nav-pill" + (view === "dashboard" ? " pill-active" : "")} onClick={() => setView("dashboard")}><LayoutDashboard size={15} />工作台</button>
         <button className={"pill nav-pill" + (view === "today" ? " pill-active" : "")} onClick={() => setView("today")}><CalendarDays size={15} />行事曆</button>
+        <button className={"pill nav-pill" + (view === "exams" ? " pill-active" : "")} onClick={() => setView("exams")}><CalendarClock size={15} />段考專區</button>
         <button className={"pill nav-pill" + (view === "classes" || view === "detail" ? " pill-active" : "")} onClick={() => setView("classes")}><Users size={15} />所有班級</button>
         <button className={"pill nav-pill" + (view === "students" ? " pill-active" : "")} onClick={() => setView("students")}><GraduationCap size={15} />學生總覽</button>
         <button className={"pill nav-pill" + (view === "videos" ? " pill-active" : "")} onClick={() => setView("videos")}><Video size={15} />上課影片</button>

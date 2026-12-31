@@ -568,3 +568,52 @@ button:focus-visible, a:focus-visible, select:focus-visible, input:focus-visible
 .exam-range select { margin-top: 10px; }
 .exam-range-school { display: grid; gap: 6px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
 .exam-range-state { margin-left: 8px; font-style: normal; }
+
+/* ===== 今日工作台 / 段考專區 ===== */
+.tag-warn { background: #FFF0D8; color: #B8791B; }
+.dash-todos { display: grid; gap: 8px; }
+.dash-todo { display: flex; align-items: center; gap: 12px; width: 100%; padding: 13px 16px; border: 0; border-radius: 14px; background: #FFFFFF; color: var(--ink); box-shadow: var(--shadow-soft); font-family: inherit; text-align: left; cursor: pointer; }
+.dash-todo:hover { transform: translateY(-1px); box-shadow: var(--shadow-lift); }
+.dash-todo-static { cursor: default; }
+.dash-todo-static:hover { transform: none; box-shadow: var(--shadow-soft); }
+.dash-todo > svg { flex: none; color: #D98A2B; }
+.dash-todo-main { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.dash-todo-main strong { font-size: 14px; }
+.dash-todo-main small { color: var(--ink-soft); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.dash-todo-go { flex: none; color: var(--blue); font-size: 13px; font-weight: 700; }
+.dash-clear { display: flex; align-items: center; gap: 8px; color: #3F7D5C; font-weight: 700; }
+.dash-footnote { margin: 14px 2px 0; color: var(--ink-soft); font-size: 13px; }
+.exam-zone-toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin-bottom: 16px; }
+.exam-zone-toolbar label { display: grid; gap: 5px; color: var(--ink-soft); font-size: 12px; font-weight: 700; }
+.exam-zone-toolbar .filter-select { min-height: 38px; }
+.exam-zone-list { display: grid; gap: 14px; }
+.exam-zone-card { padding: 18px; border-radius: 18px; background: #FFFFFF; box-shadow: var(--shadow-soft); }
+.exam-zone-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.exam-zone-head h2 { margin: 0; color: var(--ink); font-size: 18px; }
+.exam-zone-head p { margin: 4px 0 0; color: var(--ink-soft); font-size: 13px; line-height: 1.6; }
+.exam-zone-badges { display: flex; flex-wrap: wrap; gap: 6px; }
+.exam-zone-ranges { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; margin-top: 14px; }
+.exam-zone-ranges .journal-textarea { width: 100%; box-sizing: border-box; }
+
+/* ===== top navigation: six sections must fit phone and tablet ===== */
+.nav-pills { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+.nav-pills::-webkit-scrollbar { display: none; }
+.nav-pill { flex: none; white-space: nowrap; }
+@media (max-width: 1080px) {
+  .topnav { gap: 12px; padding: 10px 14px; }
+  .brand { min-width: 0; }
+  .nav-pills { order: 3; flex-basis: 100%; margin-left: 0; padding-bottom: 2px; }
+  .topnav-actions { margin-left: auto; }
+}
+@media (max-width: 560px) {
+  .brand-text { font-size: 15px; }
+  .brand-mark { width: 34px; height: 34px; }
+  .nav-pill { min-height: 36px; padding: 0 11px; font-size: 12px; }
+  .exam-zone-card { padding: 14px; }
+  .exam-zone-ranges { grid-template-columns: 1fr; }
+  .dash-todo { padding: 12px 13px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  button, input, select, textarea, .class-card, .dash-todo { transition: none; }
+  button:active, .class-card:hover, .dash-todo:hover { transform: none; }
+}
