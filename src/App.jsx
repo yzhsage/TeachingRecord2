@@ -2031,8 +2031,7 @@ function AttendanceTab({ cls, date, setDate, onUpdateClass, studentIndex, calend
             </div>
           )}
 
-          <ExamRangePanel cls={cls} date={date} events={calendarEvents}
-            schools={[...new Set(cls.students.filter((s) => getMembership(s) !== "stopped").map((s) => studentDisplay(s, studentIndex, cls).school).filter(Boolean))].sort((a, b) => a.localeCompare(b, "zh-Hant"))} />
+          <ExamRangePanel cls={cls} date={date} events={calendarEvents} studentIndex={studentIndex} />
 
           <label className="field" style={{ marginTop: 10 }}>
             <span>教學日誌（離開欄位後儲存）</span>

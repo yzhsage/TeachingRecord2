@@ -3,7 +3,7 @@ import { onValue, ref, set } from "firebase/database";
 import { db } from "./firebase";
 import { eventDates } from "./calendar";
 import { fmtDateShort } from "./dateFormat.js";
-import { examRangeKey, examTermLabel, examTermOf, nextExamTerm } from "./examRange.js";
+import { examRangeCombosForClass, examRangeKey, examTermLabel, examTermOf, nextExamTerm } from "./examRange.js";
 
 export function RangeField({ label, ariaLabel, saved, disabled, onSave }) {
   const [draft, setDraft] = useState(saved);
@@ -33,7 +33,7 @@ export function RangeField({ label, ariaLabel, saved, disabled, onSave }) {
   );
 }
 
-export default function ExamRangePanel({ cls, date, schools, events }) {
+export default function ExamRangePanel({ cls, date, events, studentIndex }) {
   const [entries, setEntries] = useState({});
   const [status, setStatus] = useState("loading");
   const [picked, setPicked] = useState("");
@@ -48,10 +48,12 @@ export default function ExamRangePanel({ cls, date, schools, events }) {
   const thisYear = [1, 2].flatMap((half) => [1, 2, 3].map((nth) => `${year}-${half}-${nth}`));
   const terms = [...new Set([...Object.values(entries).map((item) => item.term), ...thisYear, nextExamTerm(current), term])]
     .sort((a, b) => b.localeCompare(a));
-  const split = (cls.subjects || []).length > 0;
-  const subjects = split ? cls.subjects : [cls.subject || ""];
-  const keyOf = (school, subject) => examRangeKey({ term, grade: cls.grade, school, subject });
-  const filled = schools.reduce((n, school) => n + subjects.filter((subject) => entries[keyOf(school, subject)]?.text).length, 0);
+  // Same derivation as the 段考專區: only students still in class, their
+  // own school/grade, and senior-high 數學 split into 數學A / 數學B.
+  const combos = examRangeCombosForClass(cls, { studentIndex, today: date });
+  const schools = [...new Set(combos.map((c) => c.school))];
+  const keyOf = (combo) => examRangeKey({ term, grade: combo.grade, school: combo.school, subject: combo.subject });
+  const filled = combos.filter((combo) => entries[keyOf(combo)]?.text).length;
 
   function examDate(school) {
     const dates = (events || [])
@@ -62,14 +64,14 @@ export default function ExamRangePanel({ cls, date, schools, events }) {
     return dates.length ? fmtDateShort(dates[0]) : "";
   }
 
-  function save(school, subject, text) {
-    const id = keyOf(school, subject);
-    return set(ref(db, `examRanges/${id}`), text ? { id, term, grade: cls.grade || "", school, subject, text, updatedAt: new Date().toISOString() } : null);
+  function save(combo, text) {
+    const id = keyOf(combo);
+    return set(ref(db, `examRanges/${id}`), text ? { id, term, grade: combo.grade, school: combo.school, subject: combo.subject, text, updatedAt: new Date().toISOString() } : null);
   }
 
   return (
     <details className="panel exam-range">
-      <summary>段考範圍<span className="section-hint">{examTermLabel(term)} · 已填 {filled}/{schools.length * subjects.length}</span></summary>
+      <summary>段考範圍<span className="section-hint">{examTermLabel(term)} · 已填 {filled}/{combos.length}</span></summary>
       <select className="filter-select" value={term} onChange={(e) => setPicked(e.target.value)} aria-label="選擇哪一次段考">
         {terms.map((item) => <option key={item} value={item}>{examTermLabel(item)}</option>)}
       </select>
@@ -78,9 +80,9 @@ export default function ExamRangePanel({ cls, date, schools, events }) {
       {schools.map((school) => (
         <div className="exam-range-school" key={school}>
           <strong>{school}{examDate(school) && <span className="section-hint"> {examDate(school)} 考</span>}</strong>
-          {subjects.map((subject) => (
-            <RangeField key={keyOf(school, subject)} label={split ? subject : "範圍"} ariaLabel={`${school}${subject}段考範圍`}
-              saved={entries[keyOf(school, subject)]?.text || ""} disabled={status !== "ready"} onSave={(text) => save(school, subject, text)} />
+          {combos.filter((combo) => combo.school === school).map((combo) => (
+            <RangeField key={keyOf(combo)} label={[combo.grade, combo.subject].filter(Boolean).join(" ") || "範圍"} ariaLabel={`${school}${combo.grade}${combo.subject}段考範圍`}
+              saved={entries[keyOf(combo)]?.text || ""} disabled={status !== "ready"} onSave={(text) => save(combo, text)} />
           ))}
         </div>
       ))}

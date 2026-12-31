@@ -17,3 +17,26 @@ test("keys keep schools apart and are safe for Firebase", () => {
   assert.notEqual(examRangeKey({ ...base, school: "甲高中" }), examRangeKey({ ...base, school: "乙高中" }));
   assert.ok(!/[.#$[\]/]/.test(examRangeKey({ ...base, school: "a.b/c#d" })));
 });
+
+test("senior-high math splits into 數學A / 數學B, junior-high groups do not", async () => {
+  const { trackSubject, examRangeCombosForClass } = await import("../src/examRange.js");
+  assert.equal(trackSubject("數學", "高二", "數A"), "數學A");
+  assert.equal(trackSubject("數學", "高二", "數B"), "數學B");
+  assert.equal(trackSubject("數學", "國二", "數A"), "數學");
+  assert.equal(trackSubject("物理", "高二", "數A"), "物理");
+  assert.equal(trackSubject("數學", "高二", "", "數學 高二數B班"), "數學B");
+  assert.equal(trackSubject("數學", "高二", "", "數學 高二數學"), "數學");
+
+  const cls = {
+    id: "h1", name: "高二數學", subject: "數學", grade: "高二", subjects: [],
+    students: [
+      { id: "a", name: "甲", school: "台南二中", group: "數A", joinDate: "2026-09-01", membership: "active" },
+      { id: "b", name: "乙", school: "台南二中", group: "數B", joinDate: "2026-09-01", membership: "active" },
+      { id: "c", name: "丙", school: "台南女中", group: "數A", joinDate: "2026-09-01", membership: "stopped", endDate: "2026-12-01" },
+    ],
+  };
+  assert.deepEqual(
+    examRangeCombosForClass(cls, { today: "2026-12-31" }).map((c) => `${c.school}|${c.grade}|${c.subject}`),
+    ["台南二中|高二|數學A", "台南二中|高二|數學B"]
+  );
+});
