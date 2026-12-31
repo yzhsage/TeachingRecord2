@@ -42,6 +42,8 @@ const STUDENT_GROUPS = ["", "數A", "數B"];
 /* Date helpers                                                        */
 /* ------------------------------------------------------------------ */
 
+function formatDisplay(dateStr) { return fmtDateShort(dateStr); }
+function genId() { return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`; }
 function parseTimeMinutes(t) {
   if (!t) return Infinity;
   const [h, m] = t.split(":").map(Number);

@@ -100,3 +100,12 @@ test("examZoneRows joins schools, dates and ranges; summary text lists missing",
   assert.match(text, /和順國中：日期未公告/);
   assert.match(text, /還沒問到/);
 });
+
+test("App.jsx still defines the local helpers its screens call", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const app = await readFile(new URL("../src/App.jsx", import.meta.url), "utf8");
+  // formatDisplay / genId were once deleted while extracting schedule.js,
+  // which broke every screen that called them at runtime (build passed).
+  assert.match(app, /function formatDisplay\(/);
+  assert.match(app, /function genId\(/);
+});
