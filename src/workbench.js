@@ -191,3 +191,41 @@ export function buildExamSummaryText(rows, term, formatDate) {
   }
   return lines.join("\n");
 }
+
+/**
+ * Build per-class attendance maps from the raw student-first rows,
+ * keeping only dates >= `since`. The dashboard never needs older
+ * history, and assembling every class's full history on landing was
+ * what made the first screen slow.
+ */
+export function recentAttendanceByClass(classes, attendanceRows, journalRows, since) {
+  const known = new Set(classes.map((c) => c.id));
+  const map = {};
+  const dayOf = (classId, date) => {
+    if (!map[classId]) map[classId] = {};
+    if (!map[classId][date]) map[classId][date] = { note: "", content: "", videoUrl: "", records: {} };
+    return map[classId][date];
+  };
+  for (const row of Object.values(journalRows || {})) {
+    if (!row || !known.has(row.classId) || !row.date || row.date < since) continue;
+    const day = dayOf(row.classId, row.date);
+    day.note = row.note || ""; day.content = row.content || ""; day.videoUrl = row.videoUrl || "";
+  }
+  for (const row of Object.values(attendanceRows || {})) {
+    if (!row || !known.has(row.classId) || !row.date || row.date < since) continue;
+    dayOf(row.classId, row.date).records[row.studentId] = row.status;
+  }
+  return map;
+}
+
+/** Group raw fee rows into the per-class { charges } shape. */
+export function feesByClass(classes, feeRows) {
+  const known = new Set(classes.map((c) => c.id));
+  const map = {};
+  for (const row of Object.values(feeRows || {})) {
+    if (!row || !known.has(row.classId)) continue;
+    if (!map[row.classId]) map[row.classId] = { charges: [] };
+    map[row.classId].charges.push(row);
+  }
+  return map;
+}

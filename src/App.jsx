@@ -9,7 +9,7 @@ import {
 } from "recharts";
 import { signOut } from "firebase/auth";
 import { db, auth } from "./firebase";
-import { cleanupOrphanStudentProfiles, deleteClassRecordsFromStorage, loadStudentFirstKey, removeStudentEnrollmentFromStorage, saveStudentFirstKey } from "./studentFirstStorage";
+import { cleanupOrphanStudentProfiles, deleteClassRecordsFromStorage, loadDashboardRoots, loadStudentFirstKey, removeStudentEnrollmentFromStorage, saveStudentFirstKey } from "./studentFirstStorage";
 import { mergeClassLists } from "./classSync.js";
 import StudentOverview from "./StudentOverview.jsx";
 import Dashboard from "./Dashboard.jsx";
@@ -249,6 +249,17 @@ async function loadKey(key, fallback) {
   } catch (e) {
     console.error("firebase load failed", key, e);
     markLoadFailed(key);
+    throw e;
+  }
+}
+async function loadDashboardData() {
+  try {
+    const roots = await loadDashboardRoots();
+    markLoadOk("dashboard");
+    return roots;
+  } catch (e) {
+    console.error("firebase load failed", "dashboard", e);
+    markLoadFailed("dashboard");
     throw e;
   }
 }
@@ -1021,7 +1032,7 @@ export default function App() {
         <Dashboard
           classes={classes.filter((c) => !c.archived)}
           calendarEvents={allCalendarEvents}
-          loadRecord={loadKey}
+          loadDashboardData={loadDashboardData}
           onOpenClass={openClass}
           onNavigate={setView}
           backupOverdue={backupOverdue}

@@ -109,3 +109,19 @@ test("App.jsx still defines the local helpers its screens call", async () => {
   assert.match(app, /function formatDisplay\(/);
   assert.match(app, /function genId\(/);
 });
+
+test("recentAttendanceByClass keeps only recent dates and known classes", async () => {
+  const { recentAttendanceByClass, feesByClass } = await import("../src/workbench.js");
+  const attendance = {
+    a: { classId: "c1", studentId: "s1", date: "2026-12-31", status: "請假" },
+    b: { classId: "c1", studentId: "s1", date: "2026-09-01", status: "出席" },
+    c: { classId: "other", studentId: "s9", date: "2026-12-31", status: "出席" },
+  };
+  const journal = { j: { classId: "c1", date: "2026-12-31", videoUrl: "https://example.com/v" } };
+  const map = recentAttendanceByClass([cls], attendance, journal, "2026-11-01");
+  assert.deepEqual(Object.keys(map.c1), ["2026-12-31"]);
+  assert.equal(map.c1["2026-12-31"].records.s1, "請假");
+  assert.equal(map.c1["2026-12-31"].videoUrl, "https://example.com/v");
+  const fees = feesByClass([cls], { f1: { classId: "c1", id: "f1" }, f2: { classId: "other", id: "f2" } });
+  assert.deepEqual(fees.c1.charges.map((c) => c.id), ["f1"]);
+});

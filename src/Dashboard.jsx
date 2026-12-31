@@ -2,12 +2,12 @@ import React, { useEffect, useMemo, useState } from "react";
 import { CalendarClock, ChevronRight, CircleAlert, CircleCheck, Clock, Video, Wallet } from "lucide-react";
 import { fmtDateShort, twoCalendarMonthsAgo } from "./dateFormat.js";
 import { activeStudentCount, todayStr } from "./schedule.js";
-import { missingVideoRows, overdueFeeRows, sessionsOn, unmarkedSessions, upcomingExams } from "./workbench.js";
+import { feesByClass, missingVideoRows, overdueFeeRows, recentAttendanceByClass, sessionsOn, unmarkedSessions, upcomingExams } from "./workbench.js";
 
 /* 今日工作台: everything that needs the teacher today, in one place.
    Reads the same per-class records the other screens load; clicking a
    row jumps straight to the screen that fixes it. */
-export default function Dashboard({ classes, calendarEvents, loadRecord, onOpenClass, onNavigate, backupOverdue, daysSinceBackup, onOpenBackup }) {
+export default function Dashboard({ classes, calendarEvents, loadDashboardData, onOpenClass, onNavigate, backupOverdue, daysSinceBackup, onOpenBackup }) {
   const today = todayStr();
   const [attendanceMap, setAttendanceMap] = useState({});
   const [feeMap, setFeeMap] = useState({});
@@ -18,13 +18,10 @@ export default function Dashboard({ classes, calendarEvents, loadRecord, onOpenC
     let cancelled = false;
     setStatus("loading");
     (async () => {
-      const [attendancePairs, feePairs] = await Promise.all([
-        Promise.all(classes.map(async (cls) => [cls.id, await loadRecord(`attendance:${cls.id}`, {})])),
-        Promise.all(classes.filter((c) => c.hasFee).map(async (cls) => [cls.id, await loadRecord(`fee:${cls.id}`, { charges: [] })])),
-      ]);
+      const roots = await loadDashboardData();
       if (cancelled) return;
-      setAttendanceMap(Object.fromEntries(attendancePairs));
-      setFeeMap(Object.fromEntries(feePairs));
+      setAttendanceMap(recentAttendanceByClass(classes, roots.attendance, roots.attendanceJournal, twoCalendarMonthsAgo()));
+      setFeeMap(feesByClass(classes, roots.fees));
       setStatus("ready");
     })().catch(() => { if (!cancelled) setStatus("error"); });
     return () => { cancelled = true; };
@@ -57,10 +54,9 @@ export default function Dashboard({ classes, calendarEvents, loadRecord, onOpenC
         </div>
       </section>
 
-      {status === "loading" && <div className="empty-note empty-note-card">讀取今日資料中…</div>}
       {status === "error" && <div className="load-error-banner" role="alert">部分資料讀取失敗，請重新整理；資料沒有遺失。</div>}
 
-      {status === "ready" && (
+      {status !== "error" && (
         <>
           <div className="section-heading-row"><div className="section-label">今日課程</div><span className="section-count">{sessions.length} 班</span></div>
           {sessions.length === 0 && <div className="empty-note empty-note-card">今天沒有排課。</div>}
@@ -72,16 +68,17 @@ export default function Dashboard({ classes, calendarEvents, loadRecord, onOpenC
                   <div className="class-card-sub">{cls.subject}{cls.grade ? ` · ${cls.grade}` : ""} · {activeStudentCount(cls)} 人</div>
                 </div>
                 {time && <div className="class-card-time"><Clock size={13} /> {time}</div>}
-                <span className={"tag " + (progress.done ? "tag-good" : progress.started ? "tag-warn" : "tag-bad")}>
-                  {progress.done ? "已點名" : progress.started ? `點名 ${progress.marked}/${progress.expected}` : "尚未點名"}
+                <span className={"tag " + (status !== "ready" ? "tag-muted" : progress.done ? "tag-good" : progress.started ? "tag-warn" : "tag-bad")}>
+                  {status !== "ready" ? "讀取中…" : progress.done ? "已點名" : progress.started ? `點名 ${progress.marked}/${progress.expected}` : "尚未點名"}
                 </span>
                 <ChevronRight size={18} color="#8792A2" />
               </button>
             ))}
           </div>
 
-          <div className="section-heading-row"><div className="section-label">待處理</div><span className="section-count">{todoCount} 項</span></div>
-          {todoCount === 0 && (
+          <div className="section-heading-row"><div className="section-label">待處理</div><span className="section-count">{status === "ready" ? `${todoCount} 項` : "讀取中…"}</span></div>
+          {status === "loading" && <div className="empty-note empty-note-card">正在整理待處理事項…</div>}
+          {status === "ready" && todoCount === 0 && (
             <div className="empty-note empty-note-card dash-clear"><CircleCheck size={18} /> 都處理完了，沒有待辦。</div>
           )}
           <div className="dash-todos">

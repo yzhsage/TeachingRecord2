@@ -348,6 +348,17 @@ export function invalidateRecordRoots({ maxAgeMs = 0 } = {}) {
   }
 }
 
+/** Raw attendance / journal / fee lists for the 今日工作台, which only
+    needs recent dates. Returns the shared local copies read-only: callers
+    must not mutate them. Skips the per-class full-history assembly and
+    cloning that loadStudentFirstKey("attendance:<id>") does. */
+export async function loadDashboardRoots() {
+  const [attendance, attendanceJournal, fees] = await Promise.all([
+    readRoot("attendance"), readRoot("attendanceJournal"), readRoot("fees"),
+  ]);
+  return { attendance, attendanceJournal, fees };
+}
+
 export function clearStudentFirstCache() {
   cache.clear();
   roots.clear();
