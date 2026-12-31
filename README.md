@@ -1,6 +1,6 @@
 # 教學紀錄系統
 
-這是一個供**單一教師帳號使用**的教學紀錄工具，部署於 GitHub Pages，資料保存於 Firebase Realtime Database。系統包含班級與學生管理、課表、點名、成績、收費、備份，以及整合國定假日、校內活動與大考日期的行事曆。
+這是一個供**單一教師帳號管理**、家長與學生以唯讀方式查閱自己紀錄的教學紀錄工具，部署於 GitHub Pages（https://yzhsage.github.io/TeachingRecord2/），資料保存於 Firebase Realtime Database。系統包含班級與學生管理、學生總覽、課表、點名、上課影片連結、成績、段考範圍、收費、備份、家長／學生入口，以及整合國定假日、校內活動與大考日期的行事曆。
 
 完整的功能清單、日常操作、資料結構、備份、安全、測試、發布與未來工作，請參閱 [功能清單與未來維護指南](docs/TEACHING_RECORD_MAINTENANCE.md)。
 
@@ -11,9 +11,13 @@
 | 班級 | 新增、編輯與封存班級，管理學生、學校、年級、分組、課表規則與單次補課；可逐位還原或永久清除已刪名單但仍殘留紀錄的學生；學生目前班級的分組會優先於全域或其他班級資料，且可直接改回數A、數B或未分組；所有主要頁面使用一致的桌機／平板內容寬度 |
 | 點名 | 依上課日期記錄出席、請假、曠課、遲到、早退、延課與假期；出席可同時加選遲到／早退，並保留備註；學生學校欄有分組時會顯示為「學校．數A／數B」；總覽提供儀表板、學生行為分析、完整上課情形矩陣與真正異常時間軸。停班日當天起即不再列入應出席；異常只標示停班日／停班後、入班前、全班延課日仍有個人狀態、未知或名單外紀錄。點異常項目或矩陣儲存格會在總覽內開啟固定於畫面下方的編輯窗格；停班日異常可直接清除，不必另填出缺勤狀態；誤按停班可在學生管理中撤銷停班，保留原學生 ID 與歷史資料 |
 | 成績 | 管理平時考與段考欄位；提供平均、中位數、最高／最低、及格率、填寫率、分數分布、各次評量摘要、個別排行、班均差與趨勢圖；平時考可修改名稱與範圍，成績可依數A／數B／未分組篩選；段考另支援班排／校排 |
-| 收費 | 記錄應收、已收與收款日期 |
+| 學生總覽 | 跨班搜尋學生，查看出席率、平均成績、最近上課與家長帳戶綁定狀態；點進學生卡可看各班成績、出缺勤與上課影片，並建立或停用家長／學生 8 碼認證碼 |
+| 家長／學生入口 | 以 Google 帳戶或電子郵件註冊登入後，輸入老師給的 8 碼認證碼綁定學生；只能讀取自己綁定學生的發布副本（成績、出缺勤、上課影片），看不到其他學生資料與老師的私人備註；小班級會隱藏班平均，避免反推他人分數 |
+| 上課影片 | 彙整請假、曠課紀錄，逐日填入錄影連結，家長／學生端可直接開啟觀看 |
+| 段考範圍 | 依學期、學校與科目記錄各校段考範圍，點名頁可對照查看 |
+| 收費 | 記錄收費區間、金額、教材費、折扣、已收狀態與收款日期，可篩選逾期未收 |
 | 行事曆 | 顯示國定假日、學測／分科測驗／會考與自訂事件；自訂事件支援不連續日期、連續日期區間、適用學校複選、編輯與刪除 |
-| 備份 | 匯出與匯入 JSON；備份包含班級索引、學生主檔索引、教學資料與手動行事曆事件；永久清除學生資料前應先備份 |
+| 備份 | 匯出與匯入 JSON（schemaVersion 2）；備份包含班級索引、學生主檔索引、各班出缺勤／成績／收費、手動行事曆事件與段考範圍；超過 7 天未備份會提醒；永久清除學生資料前應先備份 |
 
 上方導覽的「行事曆」會開啟月曆。國定假日以不同底色標示；選定日期沒有節日或事件時，下方事件窗格會隱藏。事件清單會顯示事件名稱、適用學校與多日數量。
 
@@ -21,22 +25,32 @@
 
 在班級的「平時考」與「段考」頁面，成績輸入欄會依 90–100、80–89、70–79、60–69、未達 60 顯示色階；畫面同時提供班級 KPI、分布條、各次評量摘要、個別表現排行，以及含最新、變化、班均差、最高、最低與 PR 的學生統計表。各次評量的人數分母會依考試日期判定當時已入班且尚未停班的學生，因此後來入班或之後停班的學生不會被算入早期考試；摘要會顯示「已填／當時人數」，填寫率、各次平均與趨勢也採同一規則。若舊評量沒有日期，則以現有名單維持相容計算。欄位標題右上角的鉛筆按鈕可修改平時考或段考名稱；平時考編輯器會一併提供範圍欄位。按「儲存」或 Enter 套用，按 Escape／「取消」放棄；修改名稱或範圍不會影響該欄既有分數、日期、科目或班排／校排。成績頁的分組選單可切換全部分組、數A、數B或未分組／不適用，會同步更新統計、排行、趨勢與矩陣。學生在目前班級若明確選擇「未分組／不適用」，系統會以目前班級的空白設定為準，不會帶入 studentIndex 或其他班級的數A／數B。色階以 100 分量尺提供直覺提示，非百分制評量請依實際滿分自行換算後解讀。
 
-## 學生為本新系統第一階段
+## 學生為本資料模型
 
-目前已加入只讀遷移預覽工具與新介面方向文件。請先在現有系統匯出 JSON 備份，再執行：
+目前正式資料已採學生為本的頂層節點（見下方「資料保存位置」），畫面層仍以班級為單位操作，由 `src/studentFirstStorage.js` 在兩種形狀之間轉換：讀取時組回各班的點名、成績與收費，寫入時只更新有變動的列，避免兩個分頁或兩台裝置同時儲存時互相覆蓋。舊版 `records/` 節點只保留在安全規則中作相容，不再是正式資料來源。
+
+`scripts/` 另保留遷移與核對工具（例如 `migration-preview.mjs` 只讀本機 JSON 備份、輸出同名候選與歷史學生清單，不連線寫入 Firebase）：
 
 ```bash
 node scripts/migration-preview.mjs /path/to/教學紀錄備份.json ./migration-preview
 ```
 
-工具只讀取本機 JSON，不會連線寫入 Firebase、合併學生或刪除資料；輸出的 `migration-preview.md` 會列出資料摘要、同名候選與只存在於歷史紀錄的學生，`migration-preview.json` 則供後續匯入預演使用。完整的學生為本資料結構、同名人工確認原則、活潑介面方向與月曆／週曆規格請參考 [`docs/MIGRATION_PHASE1.md`](docs/MIGRATION_PHASE1.md)。
+資料結構、同名人工確認原則與遷移紀錄請參考 [`docs/MIGRATION_PHASE1.md`](docs/MIGRATION_PHASE1.md)、[`docs/DATA_MODEL_TUTORING_CENTER.md`](docs/DATA_MODEL_TUTORING_CENTER.md) 與 [`docs/DATA_MODEL_ID_RULES.md`](docs/DATA_MODEL_ID_RULES.md)。
 
 ## 專案結構
 
 | 路徑 | 用途 |
 |---|---|
 | `src/App.jsx` | 主要畫面、班級流程、行事曆、出缺勤、成績與資料操作 |
-| `src/AuthGate.jsx` | Firebase Email／Password 登入閘門；目前只接受單一教師帳號 |
+| `src/AuthGate.jsx` | 登入閘門：教師以管理者密碼或 Google 帳戶登入，家長／學生以 Google 或電子郵件註冊登入後進入唯讀入口 |
+| `src/StudentOverview.jsx` | 學生總覽、學生卡入口與家長／學生認證碼管理 |
+| `src/StudentCard.jsx` | 單一學生的成績、出缺勤與上課影片卡片，教師端與家長端共用 |
+| `src/ParentPortal.jsx` | 家長／學生唯讀入口與認證碼綁定 |
+| `src/portalPublish.js` | 教師儲存後自動重建並發布各學生的家長查閱副本，只寫有變動的學生 |
+| `src/ExamRangePanel.jsx` | 依學期、學校、科目編輯段考範圍 |
+| `src/studentFirstStorage.js` | 學生為本頂層節點與班級畫面資料之間的讀寫轉換，只更新有變動的列 |
+| `src/studentRecords.js` | 學生卡與家長副本的組裝、隱私規則（小班級隱藏班平均、私人備註不發布） |
+| `src/firebaseRead.js` | 可靠讀取：等登入就緒、逾時與重試，讀取失敗會拋錯而不是假裝資料是空的 |
 | `src/firebase.js` | Firebase 初始化設定 |
 | `src/calendar.js` | 行事曆事件正規化、日期判斷與連續性判斷 |
 | `src/attendance.js` | 出缺勤複選狀態正規化、舊資料相容與總覽統計 |
@@ -49,31 +63,39 @@ node scripts/migration-preview.mjs /path/to/教學紀錄備份.json ./migration-
 | `scripts/attendance.test.mjs` | 出缺勤舊字串、複選互斥規則、停班邊界與總覽統計測試 |
 | `scripts/students.test.mjs` | 學生主檔合併、停班／復課日期、班別學校與數A／數B分組優先順序測試 |
 | `scripts/assessment.test.mjs` | 成績色帶、分布比例、中位數與變化量測試 |
+| `scripts/*.test.mjs` | 其餘測試涵蓋學生紀錄與家長副本隱私、認證碼綁定、段考範圍、影片連結、日期格式與錯誤訊息等（`npm test` 一次跑全部） |
 | `.github/workflows/deploy.yml` | GitHub Pages 建置與發布 |
 | `.github/workflows/sync-holidays.yml` | 定期同步官方國定假日資料 |
-| `firebase.rules.json` | 單人模式 Firebase Realtime Database 安全規則 |
+| `firebase.rules.json` | Firebase Realtime Database 安全規則：教師帳號可讀寫全部，家長／學生只能讀自己綁定學生的發布副本 |
 
 ## Firebase 登入與安全規則
 
-`src/AuthGate.jsx` 中的 `TEACHER_EMAIL` 必須與 Firebase Authentication → Users 裡的登入帳號完全一致。密碼只在登入畫面輸入，**不要寫入程式碼或提交至 Git**。
+登入分兩種身分。教師帳號由 `src/AuthGate.jsx` 的 `TEACHER_EMAIL` 與 `src/ParentPortal.jsx` 的 `ADMIN_EMAIL` 共同認定，兩處必須一致，且與 Firebase Authentication 裡的帳號相同；教師可用管理者密碼或同一個 Google 帳戶登入。家長／學生以 Google 帳戶或電子郵件註冊登入，首次登入輸入老師在學生總覽建立的 8 碼認證碼綁定學生，之後只能讀取自己綁定學生的發布副本。密碼只在登入畫面輸入，**不要寫入程式碼或提交至 Git**。
 
-`firebase.rules.json` 目前以登入帳號 email 限制整個 `records` 節點的讀寫權限，其他路徑預設拒絕。若日後更換登入帳號，必須同步修改 `src/AuthGate.jsx` 與 `firebase.rules.json`，再到 Firebase Console 的 Realtime Database → Rules 發布新規則。更嚴格的長期做法是改用固定 Firebase UID。
+`firebase.rules.json` 以教師帳號 email 限制正式資料節點的讀寫；家長／學生僅能讀取 `portalStudentData/<自己綁定的學生 id>`，認證碼節點只允許在未被使用、未停用時被綁定帳戶認領，其他路徑預設拒絕。若日後更換教師帳號，必須同步修改上述兩處 email 與 `firebase.rules.json`，再到 Firebase Console 的 Realtime Database → Rules 發布新規則。更嚴格的長期做法是改用固定 Firebase UID。
 
 ## 資料保存位置
 
-所有應用資料位於 Firebase Realtime Database 的 `records/` 節點：
+正式資料位於 Firebase Realtime Database 的頂層節點（學生為本模型）：
 
 | 路徑 | 內容 |
 |---|---|
-| `records/classIndex` | 班級、各班學生與課表設定；各班學生保存該班進班／停課日期 |
-| `records/studentIndex` | 以學生 ID 為主的基本資料索引，保存姓名、全域學校／年級／分組、各班日期資訊與班別專屬 `enrollments[<classId>].school`／`group`；由舊 `classIndex` 相容建立 |
-| `records/attendance/<班級 id>` | 以日期保存點名資料；出缺勤表的學生學校欄會依班別資料顯示，若有分組則接續顯示「．數A」或「．數B」 |
-| `records/quiz/<班級 id>`、`records/exam/<班級 id>` | 平時考與段考資料 |
-| `records/fee/<班級 id>` | 收費資料 |
-| `records/calendar/events` | 手動建立的行事曆事件 |
-| `records/lastBackupAt` | 最近一次成功同步的備份時間 |
+| `students/<學生 id>` | 學生主檔：姓名、別名與各班 enrollment（班級、學校、年級、分組、進班／停課／復課日期） |
+| `classes/<班級 id>` | 班級設定：名稱、科目、年級、是否收費、課表規則、單次補課與封存狀態 |
+| `attendance/<紀錄 id>` | 逐筆出缺勤紀錄（學生、班級、日期、狀態） |
+| `attendanceJournal/<紀錄 id>` | 每班每日的上課內容、備註與錄影連結 |
+| `assessments/<紀錄 id>`、`assessmentColumns/<欄位 id>` | 平時考與段考的分數列與評量欄位（名稱、日期、科目、範圍、班排／校排） |
+| `fees/<紀錄 id>` | 收費紀錄（學生、班級、區間、金額、付款狀態） |
+| `calendarEvents` | 手動建立的行事曆事件 |
+| `examRanges/<範圍 id>` | 依學期、學校、科目記錄的段考範圍 |
+| `meta/lastBackupAt` | 最近一次成功同步的備份時間 |
+| `portalInvites/<認證碼>` | 家長／學生 8 碼認證碼與綁定狀態 |
+| `portalAccounts/<uid>` | 家長／學生帳戶與其綁定的學生清單 |
+| `portalStudentData/<學生 id>` | 發布給家長／學生查閱的唯讀副本，由教師端儲存後自動更新 |
 
-官方國定假日與大考資料是隨網站發布的靜態檔案，不會寫入 Firebase。手動行事曆事件則會寫入 `records/calendar/events`，也會包含在 JSON 備份中。
+畫面層使用的 `classIndex`、`studentIndex` 與各班 `attendance:`／`quiz:`／`exam:`／`fee:` 是 `src/studentFirstStorage.js` 即時組裝的形狀，不是 Firebase 裡的實際節點；JSON 備份則沿用這組形狀（schemaVersion 2），方便跨版本還原。舊版 `records/` 與 `compatibility/` 節點僅保留在安全規則中作相容，正式程式不再讀寫。
+
+官方國定假日與大考資料是隨網站發布的靜態檔案，不會寫入 Firebase。手動行事曆事件與段考範圍會包含在 JSON 備份中；家長帳戶與認證碼不在備份範圍內，還原備份不會異動家長綁定。
 
 ## 行事曆資料維護
 
@@ -106,10 +128,10 @@ npm run dev
 Vite 開發伺服器啟動後，請開啟：
 
 ```text
-http://localhost:5173/TeachingRecord/
+http://localhost:5173/TeachingRecord2/
 ```
 
-由於本專案的 `base` 是 GitHub Pages 的 `/TeachingRecord/`，本機測試時也要保留這個路徑。
+由於本專案的 `base` 是 GitHub Pages 的 `/TeachingRecord2/`（與 repository 名稱相同），本機測試時也要保留這個路徑。
 
 ## 測試與建置
 
@@ -120,7 +142,7 @@ npm test
 npm run build
 ```
 
-`npm test` 會驗證日期區間、不連續日期、事件正規化、多選學校、台灣時區日期，出缺勤複選、真正異常判定、學生停班／復課邊界、舊匯入資料的起始日推導、學生主檔索引與班別學校 fallback，以及成績數值解析、分數色帶、分布比例、中位數、前後次變化、入班／停班日期與各次評量歷史人數分母；`npm run build` 會產生 `dist/`。`dist/` 與 `node_modules/` 不應提交至 Git。
+`npm test` 會驗證行事曆日期與事件、出缺勤複選與真正異常判定、學生停班／復課邊界與班別學校／分組 fallback、成績統計與歷史人數分母、學生卡與家長副本的隱私規則（不外洩其他學生與私人備註、小班級隱藏班平均）、認證碼綁定、段考範圍、影片連結與日期格式；`npm run build` 會產生 `dist/`。`dist/` 與 `node_modules/` 不應提交至 Git。
 
 ## GitHub Pages 部署
 
@@ -131,7 +153,7 @@ npm run build
 第一次設定時，請在 GitHub repository 的 Settings → Pages 將 Source 設為 **GitHub Actions**。成功發布後網址為：
 
 ```text
-https://yzhsage.github.io/TeachingRecord/
+https://yzhsage.github.io/TeachingRecord2/
 ```
 
 若要發布本機修改，請先確認 `npm test` 與 `npm run build` 通過，再提交並推送至 `main`。Firebase Rules 不會由 GitHub Pages 自動發布，Rules 修改後仍須到 Firebase Console 手動發布。
