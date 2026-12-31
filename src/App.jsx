@@ -1,19 +1,19 @@
-import React, { useState, useEffect, useRef, useMemo } from "react";
+import React, { Suspense, lazy, useState, useEffect, useRef, useMemo } from "react";
 import {
   ChevronLeft, ChevronRight, Plus, X, ArrowLeft, Archive, ArchiveRestore,
   Users, ClipboardList, GraduationCap, Wallet, Settings2, CalendarDays, Video, LayoutDashboard, CalendarClock,
   Trash2, Pencil, CircleDot, Clock, BadgeCheck, Check
 } from "lucide-react";
-import {
-  LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer
-} from "recharts";
 import { signOut } from "firebase/auth";
 import { db, auth } from "./firebase";
 import { cleanupOrphanStudentProfiles, deleteClassRecordsFromStorage, loadDashboardRoots, loadStudentFirstKey, removeStudentEnrollmentFromStorage, saveStudentFirstKey } from "./studentFirstStorage";
 import { mergeClassLists } from "./classSync.js";
-import StudentOverview from "./StudentOverview.jsx";
 import Dashboard from "./Dashboard.jsx";
-import ExamZone from "./ExamZone.jsx";
+/* Heavy screens load on first visit, not on the landing screen:
+   StudentOverview pulls in the chart library, ExamZone is its own chunk. */
+const StudentOverview = lazy(() => import("./StudentOverview.jsx"));
+const ExamZone = lazy(() => import("./ExamZone.jsx"));
+const ScoreTrendChart = lazy(() => import("./ScoreTrendChart.jsx"));
 import { activeStudentCount, addDays, fromDateStr, getSessionInfo, hasSessionRecord, isClassDay, isSessionDay, toDateStr, todayStr, weekdayOf } from "./schedule.js";
 import ExamRangePanel from "./ExamRangePanel.jsx";
 import { ref as dbRef, update as dbUpdate } from "firebase/database";
@@ -25,7 +25,7 @@ import { ATTENDANCE_MODIFIER_STATUSES, ATTENDANCE_STATUSES, attendanceHasStatus,
 import { DateField, TimeField } from "./DateTimeFields.jsx";
 import { normalizeVideoLink } from "./videoLink.js";
 import { friendlyError } from "./friendlyError.js";
-import { STATUS_STYLE, CHART_THEME } from "./theme.js";
+import { STATUS_STYLE } from "./theme.js";
 import "./app.css";
 import { WEEKDAYS as WEEKDAY_FULL, fmtDate, fmtDateShort, fmtDateRange, fmtTimeRange, ruleWeekLabel, twoCalendarMonthsAgo, weekdayLabel } from "./dateFormat.js";
 import { formatStudentSchoolGroup, isStudentStoppedOnDate, membershipAtDate, mergeStudentIndex, removeStudentFromRecords, removeStudentFromStudentIndex, studentDisplay, toggleTrial, validateStudentIndex } from "./students";
@@ -37,6 +37,7 @@ import { formatStudentSchoolGroup, isStudentStoppedOnDate, membershipAtDate, mer
 const STATUS_LIST = ATTENDANCE_STATUSES;
 const CLASS_COLORS = ["#B8863B", "#3F7D5C", "#4C6C99", "#7A5EA8", "#B23A34", "#3E8FA8", "#8C6D3F"];
 const STUDENT_GROUPS = ["", "數A", "數B"];
+const STUDENT_GRADES = ["", "國一", "國二", "國三", "高一", "高二", "高三"];
 
 /* ------------------------------------------------------------------ */
 /* Date helpers                                                        */
@@ -610,6 +611,30 @@ function ConfirmAction({ onConfirm, label, confirmText, children }) {
   }
   return <button className="btn-ghost btn-xs" onClick={() => setConfirming(true)}>{children}</button>;
 }
+/* GitHub Pages caches index.html for ~10 minutes, so an open tab can run
+   an old build long after a fix deployed. Compare the build id baked into
+   this bundle with version.json on the server and offer a reload. */
+function useUpdateCheck() {
+  const [updateReady, setUpdateReady] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    async function check() {
+      try {
+        const res = await fetch(`${import.meta.env.BASE_URL}version.json?t=${Date.now()}`, { cache: "no-store" });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!cancelled && data.buildId && data.buildId !== __BUILD_ID__) setUpdateReady(true);
+      } catch { /* offline: keep running this build */ }
+    }
+    check();
+    const timer = setInterval(check, 5 * 60 * 1000);
+    const onFocus = () => check();
+    window.addEventListener("focus", onFocus);
+    return () => { cancelled = true; clearInterval(timer); window.removeEventListener("focus", onFocus); };
+  }, []);
+  return updateReady;
+}
+
 function Toast({ message, onClose }) {
   if (!message) return null;
   return (
@@ -629,6 +654,7 @@ export default function App() {
   const [classes, setClassesRaw] = useState([]);
   const [view, setView] = useState("dashboard");
   const [videoTarget, setVideoTarget] = useState(null); // { classId, date } from the dashboard
+  const updateReady = useUpdateCheck();
   const [selectedId, setSelectedId] = useState(null);
   const [selectedTab, setSelectedTab] = useState("attendance");
   const [jumpDate, setJumpDate] = useState(todayStr());
@@ -838,9 +864,7 @@ export default function App() {
   const daysSinceBackup = lastBackupAt ? Math.floor((Date.now() - new Date(lastBackupAt).getTime()) / 86400000) : null;
   const backupOverdue = lastBackupAt !== undefined && (lastBackupAt === null || daysSinceBackup >= 7);
 
-  async function handleExport() {
-    setExporting(true);
-    try {
+  async function buildBundle() {
       const records = {};
       for (const c of classes) {
         records[c.id] = {
@@ -853,24 +877,37 @@ export default function App() {
       let examRanges = null;
       let rangesFailed = false;
       try { examRanges = await readPath("examRanges", "段考範圍"); } catch { rangesFailed = true; }
-      const bundle = {
-        examRanges: examRanges || {},
-        schemaVersion: 2,
-        exportedAt: new Date().toISOString(),
-        classIndex: classes,
-        studentIndex,
-        calendarEvents: calendarEvents || [],
-        records,
+      return {
+        bundle: {
+          examRanges: examRanges || {},
+          schemaVersion: 2,
+          exportedAt: new Date().toISOString(),
+          classIndex: classes,
+          studentIndex,
+          calendarEvents: calendarEvents || [],
+          records,
+        },
+        rangesFailed,
       };
-      const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: "application/json" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `教學紀錄備份_${todayStr()}.json`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
+  }
+
+  function downloadBundle(bundle, filename) {
+    const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  }
+
+  async function handleExport() {
+    setExporting(true);
+    try {
+      const { bundle, rangesFailed } = await buildBundle();
+      downloadBundle(bundle, `教學紀錄備份_${todayStr()}.json`);
       const nowIso = new Date().toISOString();
       const backupMarked = await saveKey("lastBackupAt", nowIso);
       if (backupMarked) {
@@ -908,6 +945,15 @@ export default function App() {
         const eventMap = new Map((calendarEvents || []).map((event) => [event.id, event]));
         importedEvents.forEach((event) => eventMap.set(event.id, event));
         mergedEvents = Array.from(eventMap.values());
+      }
+      // Snapshot the current data first, so a mistaken import can be undone
+      // by importing the snapshot back.
+      try {
+        const { bundle: snapshot } = await buildBundle();
+        downloadBundle(snapshot, `教學紀錄匯入前快照_${todayStr()}.json`);
+      } catch {
+        setToast("匯入前快照失敗，已取消匯入。");
+        return false;
       }
       const writes = [
         saveKey("classIndex", mergedClasses),
@@ -1004,11 +1050,19 @@ export default function App() {
         </div>
       )}
       <Toast message={toast} onClose={() => setToast(null)} />
+      {updateReady && (
+        <div className="view-pad" style={{ paddingBottom: 0 }}>
+          <div className="backup-warning" role="status">
+            <span>有新版本可用，重新載入後生效（未儲存的輸入請先存好）。</span>
+            <button className="btn-primary btn-sm" onClick={() => window.location.reload()}>立即更新</button>
+          </div>
+        </div>
+      )}
       {backupOpen && (
         <div className="view-pad" style={{ paddingBottom: 0 }}>
           <div className="form-card">
             <div className="form-title">資料備份</div>
-            <div className="section-hint" style={{ marginBottom: 10 }}>建議定期匯出備份（含行事曆事件）。匯入時會覆蓋相同 ID 的班級，其他班級不受影響。</div>
+            <div className="section-hint" style={{ marginBottom: 10 }}>建議定期匯出備份（含行事曆事件）。匯入時會覆蓋相同 ID 的班級，其他班級不受影響；匯入前會自動下載一份目前資料的快照，誤匯入可再匯回。</div>
             <div className="row-actions">
               <button className="btn-primary btn-sm" disabled={exporting} onClick={handleExport}>{exporting ? "匯出中…" : "匯出全部資料"}</button>
               <button className="btn-ghost btn-sm" onClick={() => fileInputRef.current && fileInputRef.current.click()}>選擇備份檔案</button>
@@ -1043,12 +1097,13 @@ export default function App() {
         />
       )}
       {view === "exams" && (
-        <ExamZone
+        <Suspense fallback={<div className="view-pad"><div className="empty-note empty-note-card">載入中…</div></div>}><ExamZone
           classes={classes.filter((c) => !c.archived)}
           calendarEvents={allCalendarEvents}
           studentIndex={studentIndex}
           onToast={setToast}
         />
+      </Suspense>
       )}
       {view === "today" && (
         <TodayView
@@ -1074,7 +1129,7 @@ export default function App() {
           onDelete={deleteClass}
         />
       )}
-      {view === "students" && <StudentOverview />}
+      {view === "students" && <Suspense fallback={<div className="view-pad"><div className="empty-note empty-note-card">載入中…</div></div>}><StudentOverview /></Suspense>}
       {view === "videos" && <LessonVideosView classes={classes.filter((c) => !c.archived)} studentIndex={studentIndex} target={videoTarget} />}
       {view === "detail" && selectedClass && (
         <ClassDetail
@@ -1942,6 +1997,17 @@ function AttendanceTab({ cls, date, setDate, onUpdateClass, studentIndex, calend
       return c;
     });
   }
+  const rollStudents = cls.students.filter((s) => isStudentOnAttendanceList(s, date, data) || Boolean(dayData.records[s.id]));
+  const unmarkedCount = rollStudents.filter((s) => !normalizeAttendanceStatus(dayData.records[s.id]).length).length;
+  function markAllPresent() {
+    setDay((d) => {
+      const records = { ...(d.records || {}) };
+      for (const s of rollStudents) {
+        if (!normalizeAttendanceStatus(records[s.id]).length) records[s.id] = "出席";
+      }
+      return { ...d, records };
+    });
+  }
   function markStopped(studentId) {
     onUpdateClass((c) => ({ ...c, students: c.students.map((s) => (s.id === studentId ? { ...s, endDate: date, resumeDate: "" } : s)) }));
   }
@@ -2102,6 +2168,13 @@ function AttendanceTab({ cls, date, setDate, onUpdateClass, studentIndex, calend
           {cls.students.length === 0 ? (
             <div className="empty-note">尚無學生，請至「學生與課表」新增。</div>
           ) : (
+            <>
+            {unmarkedCount > 0 && (
+              <div className="row-between" style={{ marginTop: 12 }}>
+                <span className="section-hint">還有 {unmarkedCount} 人未點名</span>
+                <button className="btn-primary btn-sm" onClick={markAllPresent}>未點名全設出席</button>
+              </div>
+            )}
             <div className="roll-list">
               {cls.students
                 .filter((s) => isStudentOnAttendanceList(s, date, data) || Boolean(dayData.records[s.id]))
@@ -2140,6 +2213,7 @@ function AttendanceTab({ cls, date, setDate, onUpdateClass, studentIndex, calend
                 );
               })}
             </div>
+            </>
           )}
         </>
       )}
@@ -2717,19 +2791,9 @@ function AssessmentTab({ cls, storageKeyName, unitLabel, withSegment, withRank }
                 {rosterStudents.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
               </select>
             </div>
-            <ResponsiveContainer width="100%" height={220}>
-              <LineChart data={chartData} margin={{ top: 5, right: 12, left: -18, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke={CHART_THEME.grid} />
-                <XAxis dataKey="name" tick={{ fontSize: 11, fill: CHART_THEME.tick }} tickLine={false} axisLine={{ stroke: CHART_THEME.axis }} />
-                <YAxis tick={{ fontSize: 11, fill: CHART_THEME.tick }} tickLine={false} axisLine={{ stroke: CHART_THEME.axis }} />
-                <Tooltip />
-                <Legend wrapperStyle={{ fontSize: 12 }} />
-                <Line type="monotone" dataKey="班平均" stroke={CHART_THEME.average} strokeDasharray="5 4" strokeWidth={1.5} connectNulls dot={false} />
-                {focusStudentId && (
-                  <Line type="monotone" dataKey={rosterStudents.find((s) => s.id === focusStudentId)?.name || "個人"} stroke={CHART_THEME.line} strokeWidth={2.5} connectNulls dot={{ r: 4, fill: CHART_THEME.line, stroke: "#FFFFFF", strokeWidth: 1.5 }} />
-                )}
-              </LineChart>
-            </ResponsiveContainer>
+            <Suspense fallback={<div className="empty-note">圖表載入中…</div>}>
+              <ScoreTrendChart chartData={chartData} focusName={focusStudentId ? (rosterStudents.find((s) => s.id === focusStudentId)?.name || "個人") : ""} />
+            </Suspense>
           </div>
 
           {Object.values(data.scores || {}).some((colScores) => Object.values(colScores || {}).some((cell) => !isNonNegativeNumber(cell?.score))) && (
@@ -3171,12 +3235,16 @@ function ClassInfoEditor({ cls, onUpdateClass }) {
   return (
     <div className="panel">
       <div className="panel-title"><Pencil size={15} /> 班級資訊</div>
-      <div className="section-hint" style={{ marginBottom: 8 }}>班級名稱可直接修改（如升學年），歷史紀錄不受影響。</div>
+      <div className="section-hint" style={{ marginBottom: 8 }}>班級名稱、科目、年級可直接修改（如升學年），歷史紀錄不受影響。</div>
       <div className="form-grid">
         <label className="field"><span>班級名稱</span><input value={name} onChange={(e) => updateField("name", e.target.value)} onBlur={flushSave} /></label>
         <label className="field"><span>科目</span><input value={subject} onChange={(e) => updateField("subject", e.target.value)} onBlur={flushSave} /></label>
         <label className="field"><span>年級</span><input value={grade} onChange={(e) => updateField("grade", e.target.value)} onBlur={flushSave} /></label>
       </div>
+      <label className="check-row">
+        <input type="checkbox" checked={Boolean(cls.hasFee)} onChange={(e) => onUpdateClass((c) => ({ ...c, hasFee: e.target.checked }))} />
+        收費功能（開啟後出現「收費」分頁；關閉不會刪除既有收費紀錄）
+      </label>
     </div>
   );
 }
@@ -3271,6 +3339,9 @@ function StudentEditor({ cls, knownSchools, studentIndex, onUpdateClass, onPurge
             <SchoolField value={displayStudent.school} knownSchools={knownSchools} onChange={(v) => edit(s.id, "school", v)} />
             <select className="student-input student-group-select" value={displayStudent.group || ""} onChange={(e) => edit(s.id, "group", e.target.value)} aria-label={`${displayStudent.name}分組`}>
               {STUDENT_GROUPS.map((option) => <option key={option || "none"} value={option}>{option || "未分組／不適用"}</option>)}
+            </select>
+            <select className="student-input student-group-select" value={displayStudent.grade || ""} onChange={(e) => edit(s.id, "grade", e.target.value)} aria-label={`${displayStudent.name}年級`}>
+              {STUDENT_GRADES.map((option) => <option key={option || "none"} value={option}>{option || "年級（同班級）"}</option>)}
             </select>
             <div className="roster-actions">
               {s.endDate && <button className="btn-ghost btn-xs" title="清除停班日期（誤按停班時使用）" onClick={() => cancelStop(s.id)}>撤銷停班紀錄</button>}

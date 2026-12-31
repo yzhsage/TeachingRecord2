@@ -228,7 +228,7 @@ export default function StudentOverview() {
       if (!showStopped && row.stopped) return false;
       if (classFilter !== "all" && !row.card.classes.some((cls) => cls.id === classFilter)) return false;
       if (!q) return true;
-      const haystack = [row.card.student.name, ...row.card.classes.flatMap((cls) => [cls.name, cls.school])].join(" ").toLowerCase();
+      const haystack = [row.card.student.name, row.card.student.grade, row.card.student.group, ...row.card.classes.flatMap((cls) => [cls.name, cls.school, cls.grade, cls.subject])].filter(Boolean).join(" ").toLowerCase();
       return haystack.includes(q);
     });
   }, [rows, query, classFilter, showStopped]);
@@ -305,7 +305,7 @@ export default function StudentOverview() {
       {bulkCodeMessage && <div className="so-note" role="status">{bulkCodeMessage}</div>}
       {records.status === "error" && <div className="so-alert">重新讀取失敗：{records.error}。下面顯示的是先前讀到的資料。</div>}
       <div className="so-toolbar">
-        <input className="so-search" type="search" placeholder="搜尋姓名、班級或學校" value={query} onChange={(event) => setQuery(event.target.value)} />
+        <input className="so-search" type="search" placeholder="搜尋姓名、班級、學校或年級" value={query} onChange={(event) => setQuery(event.target.value)} />
         <select className="so-select" value={classFilter} onChange={(event) => setClassFilter(event.target.value)} aria-label="班級">
           <option value="all">全部班級</option>
           {classOptions.map((cls) => <option key={cls.id} value={cls.id}>{cls.name || "未命名班級"}{cls.archived ? "（已封存）" : ""}</option>)}

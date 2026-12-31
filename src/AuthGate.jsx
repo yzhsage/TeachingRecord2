@@ -1,7 +1,9 @@
-import React, { useEffect, useState } from "react";
+import React, { Suspense, lazy, useEffect, useState } from "react";
 import { GoogleAuthProvider, createUserWithEmailAndPassword, onAuthStateChanged, signInWithEmailAndPassword, signInWithPopup } from "firebase/auth";
 import { auth } from "./firebase";
-import ParentPortal, { isAdminUser } from "./ParentPortal.jsx";
+/* Lazy: the parent portal pulls in the chart library, which the
+   teacher landing screen must not wait for. */
+const ParentPortal = lazy(() => import("./ParentPortal.jsx"));
 import { THEME_CSS } from "./theme.js";
 
 const TEACHER_EMAIL = "yzhsage@gmail.com";
@@ -49,7 +51,7 @@ export default function AuthGate({ children }) {
   }
 
   if (user === undefined) return <div className="auth-shell"><div className="auth-loading">載入中…</div><style>{AUTH_CSS}</style></div>;
-  if (user && !isAdminUser(user)) return <ParentPortal user={user} />;
+  if (user && user.email?.toLowerCase() !== TEACHER_EMAIL) return <Suspense fallback={<div className="auth-shell"><div className="auth-loading">載入中…</div><style>{AUTH_CSS}</style></div>}><ParentPortal user={user} /></Suspense>;
   if (user) return children;
 
   return (
