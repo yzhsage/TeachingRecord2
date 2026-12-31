@@ -74,9 +74,9 @@ node scripts/migration-preview.mjs /path/to/教學紀錄備份.json ./migration-
 
 ## Firebase 登入與安全規則
 
-登入分兩種身分。教師帳號由 `src/AuthGate.jsx` 的 `TEACHER_EMAIL` 與 `src/ParentPortal.jsx` 的 `ADMIN_EMAIL` 共同認定，兩處必須一致，且與 Firebase Authentication 裡的帳號相同；教師可用管理者密碼或同一個 Google 帳戶登入。家長／學生以 Google 帳戶或電子郵件註冊登入，首次登入輸入老師在學生總覽建立的 8 碼認證碼綁定學生，之後只能讀取自己綁定學生的發布副本。密碼只在登入畫面輸入，**不要寫入程式碼或提交至 Git**。
+登入分兩種身分。教師身分由 `src/teacherIdentity.js` 的固定 Firebase UID（`TEACHER_UID`）認定，`AuthGate.jsx` 與 `ParentPortal.jsx` 共用同一判斷；教師可用管理者密碼或同一個 Google 帳戶登入（管理者密碼登入的帳號電子郵件只用於登入，不用於身分判斷）。家長／學生以 Google 帳戶或電子郵件註冊登入，首次登入輸入老師在學生總覽建立的 8 碼認證碼綁定學生，之後只能讀取自己綁定學生的發布副本。密碼只在登入畫面輸入，**不要寫入程式碼或提交至 Git**。
 
-`firebase.rules.json` 以教師帳號 email 限制正式資料節點的讀寫；家長／學生僅能讀取 `portalStudentData/<自己綁定的學生 id>`，認證碼節點只允許在未被使用、未停用時被綁定帳戶認領，其他路徑預設拒絕。若日後更換教師帳號，必須同步修改上述兩處 email 與 `firebase.rules.json`，再到 Firebase Console 的 Realtime Database → Rules 發布新規則。更嚴格的長期做法是改用固定 Firebase UID。
+`firebase.rules.json` 以教師固定 UID 限制正式資料節點的讀寫；小墨專用帳號 UID 只允許讀寫 `examRanges` 與 `calendarEvents`，其他節點不給。家長／學生僅能讀取 `portalStudentData/<自己綁定的學生 id>`，認證碼節點只允許在未被使用、未停用時被綁定帳戶認領，其他路徑預設拒絕。若日後更換教師帳號，必須同步修改 `src/teacherIdentity.js` 與 `firebase.rules.json`，再到 Firebase Console 的 Realtime Database → Rules 發布新規則。
 
 ## 資料保存位置
 

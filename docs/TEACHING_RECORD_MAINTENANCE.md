@@ -32,7 +32,7 @@ GitHub Pages 自訂 workflow 的發布 job 必須具備 `pages: write` 與 `id-t
 
 | 功能區 | 使用者可做的事 | 主要資料位置 | 維護重點 |
 |---|---|---|---|
-| 登入 | 教師以管理者密碼或 Google 帳戶登入；家長／學生以 Google 或電子郵件註冊登入 | Firebase Authentication | `src/AuthGate.jsx` 的 `TEACHER_EMAIL` 與 `src/ParentPortal.jsx` 的 `ADMIN_EMAIL` 必須一致，且與 Firebase 使用者相同 |
+| 登入 | 教師以管理者密碼或 Google 帳戶登入；家長／學生以 Google 或電子郵件註冊登入 | Firebase Authentication | `src/teacherIdentity.js` 的 `TEACHER_UID` 必須與 Firebase 老師帳號 UID 及 Rules 一致 |
 | 今日工作台 | 查看今日課程與點名進度、待處理（未點名、缺課影片未填、學費逾期、備份過期）與 21 天內考試倒數，點選直接跳到處理畫面 | 既有頂層節點即時彙整，不新增儲存 | 彙整邏輯在 `src/workbench.js`，課表判斷與點名頁共用 `src/schedule.js` |
 | 行事曆 | 查看月份、切換月份、選取日期、查看國定假日與大考 | 靜態 JSON；手動事件另存 Firebase | 國定假日以底色顯示；手動事件支援編輯、刪除、多日與不連續日期 |
 | 班級管理 | 新增班級、編輯班級資訊、封存、還原、永久刪除 | `classes/`（畫面層 `classIndex`） | 永久刪除前先備份；封存比刪除安全 |
@@ -163,19 +163,18 @@ npm run sync:holidays
 
 ## 六、登入、安全與資料保護
 
-系統有兩種身分。教師帳號由 `src/AuthGate.jsx` 的 `TEACHER_EMAIL` 與 `src/ParentPortal.jsx` 的 `ADMIN_EMAIL` 共同認定，兩處必須一致；教師可用管理者密碼（畫面不輸入帳號）或同一個 Google 帳戶登入。家長／學生以 Google 帳戶或電子郵件註冊登入，輸入 8 碼認證碼綁定學生後進入唯讀入口。Firebase Web API key 出現在前端是正常現象，真正的安全邊界是 Firebase Authentication 與 Realtime Database Rules [8]。
+系統有兩種身分。教師身分由 `src/teacherIdentity.js` 的固定 Firebase UID（`TEACHER_UID`）認定，`AuthGate.jsx` 與 `ParentPortal.jsx` 共用同一判斷；教師可用管理者密碼（畫面不輸入帳號，登入帳號電子郵件只用於登入）或同一個 Google 帳戶登入。家長／學生以 Google 帳戶或電子郵件註冊登入，輸入 8 碼認證碼綁定學生後進入唯讀入口。Firebase Web API key 出現在前端是正常現象，真正的安全邊界是 Firebase Authentication 與 Realtime Database Rules [8]。
 
-`firebase.rules.json` 以教師帳號 email 限制正式資料節點（`students/`、`classes/`、`attendance/` 等）的讀寫，其他路徑預設拒絕。家長／學生僅能讀取 `portalStudentData/<自己綁定的學生 id>` 與自己的 `portalAccounts/<uid>`；認證碼節點只允許在未被使用、未停用時被綁定帳戶認領，且綁定寫入會驗證認證碼確實指向該學生。發布副本不含老師私人備註，小班級隱藏班平均，避免家長反推其他學生分數。更換教師帳號時必須同步修改：
+`firebase.rules.json` 以教師固定 UID 限制正式資料節點（`students/`、`classes/`、`attendance/` 等）的讀寫，其他路徑預設拒絕；小墨專用帳號 UID 只允許讀寫 `examRanges` 與 `calendarEvents`。家長／學生僅能讀取 `portalStudentData/<自己綁定的學生 id>` 與自己的 `portalAccounts/<uid>`；認證碼節點只允許在未被使用、未停用時被綁定帳戶認領，且綁定寫入會驗證認證碼確實指向該學生。發布副本不含老師私人備註，小班級隱藏班平均，避免家長反推其他學生分數。更換教師帳號時必須同步修改：
 
 | 檔案／位置 | 要修改的內容 |
 |---|---|
-| `src/AuthGate.jsx` | `TEACHER_EMAIL` |
-| `src/ParentPortal.jsx` | `ADMIN_EMAIL` |
-| `firebase.rules.json` | 各節點 `.read` 與 `.write` 的 email 條件 |
+| `src/teacherIdentity.js` | `TEACHER_UID`（及管理者密碼登入帳號 `TEACHER_LOGIN_EMAIL`） |
+| `firebase.rules.json` | 各節點 `.read` 與 `.write` 的 UID 條件 |
 | Firebase Authentication | 使用者帳號本身 |
 | Firebase Console → Realtime Database → Rules | 發布新的 Rules |
 
-長期而言，Rules 以固定 Firebase UID 會比 email 條件更穩定。這不是目前使用功能的必要條件，但如果帳號 email 會變更，應優先處理。密碼絕對不要寫入程式碼、README、備份檔或 Git 提交。讀取走 `src/firebaseRead.js`：等登入就緒、逾時與重試，失敗會明確拋錯顯示，不會把讀取失敗當成資料是空的。
+Rules 與前端已改為固定 Firebase UID（2027-01-01 程式完成，待發布）；發布前必須確認 Authentication 清單中老師電子郵件只有一筆帳號、Google 與管理者密碼登入是否為同一個 UID，否則另一個登入方式會被新規則擋下。密碼絕對不要寫入程式碼、README、備份檔或 Git 提交。讀取走 `src/firebaseRead.js`：等登入就緒、逾時與重試，失敗會明確拋錯顯示，不會把讀取失敗當成資料是空的。
 
 ## 七、備份與還原
 
@@ -255,7 +254,7 @@ GitHub Pages 不會自動發布 Firebase Rules；Rules 的發布仍須在 Fireba
 |---|---|---|
 | GitHub Actions 顯示 `Failed to get ID Token` | deploy job 是否有 `pages: write`、`id-token: write`；Pages 是否使用 GitHub Actions | 確認 workflow 使用目前版本，先重新執行一次；若持續失敗，再檢查 `github-pages` environment 與 GitHub Status |
 | 網站空白 | 瀏覽器 Console、最近一次前端提交、是否載入錯誤 JSON | 先用 ErrorBoundary 顯示的重新載入操作；回退最近一次前端修改，確認是否為元件例外 |
-| 登入成功但資料顯示空白或讀取失敗 | Firebase Rules、登入 email、Realtime Database 頂層節點 | 確認 Rules 已發布且 email 與 `TEACHER_EMAIL`／`ADMIN_EMAIL` 完全一致；讀取失敗會顯示錯誤與重試，不要把讀取失敗當作資料遺失 |
+| 登入成功但資料顯示空白或讀取失敗 | Firebase Rules、登入帳號 UID、Realtime Database 頂層節點 | 確認 Rules 已發布且登入帳號 UID 與 `TEACHER_UID` 完全一致；讀取失敗會顯示錯誤與重試，不要把讀取失敗當作資料遺失 |
 | 家長登入後看不到紀錄 | 認證碼是否已停用或被其他帳戶認領、學生副本是否已發布 | 在學生總覽確認認證碼與已綁定帳戶；副本由教師開啟系統並儲存後自動發布，發布失敗時學生總覽上方有立即重試 |
 | 儲存一直顯示失敗 | 網路、Firebase Rules、輸入格式 | 按「儲存失敗，點此重試」，再查看 Console；先不要關閉頁面或重複快速點擊 |
 | 國定假日提前一天 | `src/calendar.js` 是否使用 UTC 日曆序號；JSON 日期是否為 `YYYY-MM-DD` | 執行日期測試，確認 `eventDates()` 未使用本地時間加 `toISOString()` 造成偏移 |
@@ -271,7 +270,7 @@ GitHub Pages 不會自動發布 Firebase Rules；Rules 的發布仍須在 Fireba
 | `src/attendance.js` | 出缺勤複選狀態正規化、舊資料相容、互斥規則、真正異常判定與總覽統計 | 修改狀態規則時同步更新 `scripts/attendance.test.mjs` |
 | `src/students.js` | 學生主檔索引相容建立、舊匯入起始日推導、各班日期區間保存、停班／復課邊界與歷史基本資料顯示保底 | 修改學生主檔欄位或日期規則時同步更新 `scripts/students.test.mjs` |
 | `src/assessment.js` | 分數解析、100 分色帶、分布比例、中位數、前後次變化與歷史在班人數 | 修改統計規則時同步更新 `scripts/assessment.test.mjs` |
-| `src/AuthGate.jsx` | 更換教師帳號或登入行為 | 與 `src/ParentPortal.jsx` 的 `ADMIN_EMAIL`、Firebase Authentication、Rules 同步確認 |
+| `src/AuthGate.jsx`、`src/teacherIdentity.js` | 更換教師帳號或登入行為 | 與 Firebase Authentication、Rules 同步確認 |
 | `src/StudentOverview.jsx`、`src/StudentCard.jsx` | 學生總覽、學生卡、認證碼管理 | 修改後確認家長端看到的內容與隱私規則不變 |
 | `src/ParentPortal.jsx`、`src/portalPublish.js`、`src/studentRecords.js` | 家長入口、副本發布與隱私規則 | 同步更新相關測試，並以家長帳戶實際登入驗證只能看自己綁定的學生 |
 | `src/studentFirstStorage.js`、`src/classSync.js`、`src/assessmentRows.js` | 學生為本頂層節點與畫面層形狀的轉換 | 修改後跑全部測試，並在瀏覽器實際儲存出缺勤、成績、收費各一次 |
@@ -294,7 +293,7 @@ GitHub Pages 不會自動發布 Firebase Rules；Rules 的發布仍須在 Fireba
 
 ### P0：資料安全與可恢復性
 
-第一優先是把 `firebase.rules.json` 從 email 條件改成固定 Firebase UID，並在 Firebase Console 實際驗證未登入、錯誤帳號、教師帳號與家長帳戶的讀寫結果（家長只能讀自己綁定學生的副本）。2026-12-31 老師決定合併規劃「小墨專用帳號」：把小墨帳號的 UID 加入允許名單，讓小墨能直接讀寫段考範圍與行事曆等資料；權限範圍要先定清楚（原則上只碰 `examRanges` 與行事曆，不碰收費與學生個資），憑證走 Secure Vault，不寫入文件或 Git。資料讀取失敗與「資料確實為空」已由 `src/firebaseRead.js` 明確區分，後續修改讀取路徑時要維持這個行為。備份匯入前會自動下載目前資料的快照，誤匯入可匯回快照回復。
+第一優先是發布已完成的 UID 版 `firebase.rules.json`（老師固定 UID；小墨專用帳號 UID 只開 `examRanges` 與 `calendarEvents`，不碰收費與學生個資，憑證走 Secure Vault、不寫入文件或 Git），並在 Firebase Console 實際驗證未登入、錯誤帳號、教師帳號、小墨帳號與家長帳戶的讀寫結果（家長只能讀自己綁定學生的副本）。發布前先確認老師 Google 與管理者密碼登入是否為同一個 UID。資料讀取失敗與「資料確實為空」已由 `src/firebaseRead.js` 明確區分，後續修改讀取路徑時要維持這個行為。備份匯入前會自動下載目前資料的快照，誤匯入可匯回快照回復。
 
 ### P1：測試與工程穩定性
 

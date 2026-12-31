@@ -7,12 +7,12 @@ import { accountStudentIds } from "./studentRecords.js";
 import StudentCard from "./StudentCard.jsx";
 import { THEME_CSS } from "./theme.js";
 import { friendlyError } from "./friendlyError.js";
+import { isTeacherUser } from "./teacherIdentity.js";
 
 /* What families and students see after logging in: their own child's card,
    straight away. The teacher's app keeps these copies up to date by itself. */
 
-const ADMIN_EMAIL = "yzhsage@gmail.com";
-export function isAdminUser(user) { return user?.email?.toLowerCase() === ADMIN_EMAIL; }
+export function isAdminUser(user) { return isTeacherUser(user); }
 
 const isPermission = (error) => /permission/i.test(String(error?.code || error?.message || error || ""));
 

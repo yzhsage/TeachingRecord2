@@ -5,8 +5,8 @@ import { auth } from "./firebase";
    teacher landing screen must not wait for. */
 const ParentPortal = lazy(() => import("./ParentPortal.jsx"));
 import { THEME_CSS } from "./theme.js";
+import { TEACHER_LOGIN_EMAIL, isTeacherUser } from "./teacherIdentity.js";
 
-const TEACHER_EMAIL = "yzhsage@gmail.com";
 const googleProvider = new GoogleAuthProvider();
 
 export default function AuthGate({ children }) {
@@ -29,7 +29,7 @@ export default function AuthGate({ children }) {
 
   async function handleTeacherLogin(event) {
     event.preventDefault(); setError(""); setLoading(true);
-    try { await signInWithEmailAndPassword(auth, TEACHER_EMAIL, adminPassword); }
+    try { await signInWithEmailAndPassword(auth, TEACHER_LOGIN_EMAIL, adminPassword); }
     catch (err) { setError("管理者密碼錯誤，請再試一次。"); }
     finally { setLoading(false); setAdminPassword(""); }
   }
@@ -51,7 +51,7 @@ export default function AuthGate({ children }) {
   }
 
   if (user === undefined) return <div className="auth-shell"><div className="auth-loading">載入中…</div><style>{AUTH_CSS}</style></div>;
-  if (user && user.email?.toLowerCase() !== TEACHER_EMAIL) return <Suspense fallback={<div className="auth-shell"><div className="auth-loading">載入中…</div><style>{AUTH_CSS}</style></div>}><ParentPortal user={user} /></Suspense>;
+  if (user && !isTeacherUser(user)) return <Suspense fallback={<div className="auth-shell"><div className="auth-loading">載入中…</div><style>{AUTH_CSS}</style></div>}><ParentPortal user={user} /></Suspense>;
   if (user) return children;
 
   return (

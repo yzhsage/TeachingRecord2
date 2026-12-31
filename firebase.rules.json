@@ -3,66 +3,66 @@
     ".read": false,
     ".write": false,
     "students": {
-      ".read": "auth != null && auth.token.email == 'yzhsage@gmail.com'",
-      ".write": "auth != null && auth.token.email == 'yzhsage@gmail.com'"
+      ".read": "auth != null && auth.uid == '2hxdhj34i4f7kef9l8BxsPqbrLq1'",
+      ".write": "auth != null && auth.uid == '2hxdhj34i4f7kef9l8BxsPqbrLq1'"
     },
     "classes": {
-      ".read": "auth != null && auth.token.email == 'yzhsage@gmail.com'",
-      ".write": "auth != null && auth.token.email == 'yzhsage@gmail.com'"
+      ".read": "auth != null && auth.uid == '2hxdhj34i4f7kef9l8BxsPqbrLq1'",
+      ".write": "auth != null && auth.uid == '2hxdhj34i4f7kef9l8BxsPqbrLq1'"
     },
     "attendance": {
-      ".read": "auth != null && auth.token.email == 'yzhsage@gmail.com'",
-      ".write": "auth != null && auth.token.email == 'yzhsage@gmail.com'"
+      ".read": "auth != null && auth.uid == '2hxdhj34i4f7kef9l8BxsPqbrLq1'",
+      ".write": "auth != null && auth.uid == '2hxdhj34i4f7kef9l8BxsPqbrLq1'"
     },
     "attendanceJournal": {
-      ".read": "auth != null && auth.token.email == 'yzhsage@gmail.com'",
-      ".write": "auth != null && auth.token.email == 'yzhsage@gmail.com'"
+      ".read": "auth != null && auth.uid == '2hxdhj34i4f7kef9l8BxsPqbrLq1'",
+      ".write": "auth != null && auth.uid == '2hxdhj34i4f7kef9l8BxsPqbrLq1'"
     },
     "assessments": {
-      ".read": "auth != null && auth.token.email == 'yzhsage@gmail.com'",
-      ".write": "auth != null && auth.token.email == 'yzhsage@gmail.com'"
+      ".read": "auth != null && auth.uid == '2hxdhj34i4f7kef9l8BxsPqbrLq1'",
+      ".write": "auth != null && auth.uid == '2hxdhj34i4f7kef9l8BxsPqbrLq1'"
     },
     "assessmentColumns": {
-      ".read": "auth != null && auth.token.email == 'yzhsage@gmail.com'",
-      ".write": "auth != null && auth.token.email == 'yzhsage@gmail.com'"
+      ".read": "auth != null && auth.uid == '2hxdhj34i4f7kef9l8BxsPqbrLq1'",
+      ".write": "auth != null && auth.uid == '2hxdhj34i4f7kef9l8BxsPqbrLq1'"
     },
     "fees": {
-      ".read": "auth != null && auth.token.email == 'yzhsage@gmail.com'",
-      ".write": "auth != null && auth.token.email == 'yzhsage@gmail.com'"
+      ".read": "auth != null && auth.uid == '2hxdhj34i4f7kef9l8BxsPqbrLq1'",
+      ".write": "auth != null && auth.uid == '2hxdhj34i4f7kef9l8BxsPqbrLq1'"
     },
     "calendarEvents": {
-      ".read": "auth != null && auth.token.email == 'yzhsage@gmail.com'",
-      ".write": "auth != null && auth.token.email == 'yzhsage@gmail.com'"
+      ".read": "auth != null && (auth.uid == '2hxdhj34i4f7kef9l8BxsPqbrLq1' || auth.uid == 'QlAis7oTKrTBTGBv4nFVKirVfuE2')",
+      ".write": "auth != null && (auth.uid == '2hxdhj34i4f7kef9l8BxsPqbrLq1' || auth.uid == 'QlAis7oTKrTBTGBv4nFVKirVfuE2')"
     },
     "examRanges": {
-      ".read": "auth != null && auth.token.email == 'yzhsage@gmail.com'",
-      ".write": "auth != null && auth.token.email == 'yzhsage@gmail.com'"
+      ".read": "auth != null && (auth.uid == '2hxdhj34i4f7kef9l8BxsPqbrLq1' || auth.uid == 'QlAis7oTKrTBTGBv4nFVKirVfuE2')",
+      ".write": "auth != null && (auth.uid == '2hxdhj34i4f7kef9l8BxsPqbrLq1' || auth.uid == 'QlAis7oTKrTBTGBv4nFVKirVfuE2')"
     },
     "meta": {
-      ".read": "auth != null && auth.token.email == 'yzhsage@gmail.com'",
-      ".write": "auth != null && auth.token.email == 'yzhsage@gmail.com'"
+      ".read": "auth != null && auth.uid == '2hxdhj34i4f7kef9l8BxsPqbrLq1'",
+      ".write": "auth != null && auth.uid == '2hxdhj34i4f7kef9l8BxsPqbrLq1'"
     },
     "records": {
-      ".read": "auth != null && auth.token.email == 'yzhsage@gmail.com'",
-      ".write": "auth != null && auth.token.email == 'yzhsage@gmail.com'"
+      ".read": "auth != null && auth.uid == '2hxdhj34i4f7kef9l8BxsPqbrLq1'",
+      ".write": "auth != null && auth.uid == '2hxdhj34i4f7kef9l8BxsPqbrLq1'"
     },
     "compatibility": {
-      ".read": "auth != null && auth.token.email == 'yzhsage@gmail.com'",
-      ".write": "auth != null && auth.token.email == 'yzhsage@gmail.com'"
+      ".read": "auth != null && auth.uid == '2hxdhj34i4f7kef9l8BxsPqbrLq1'",
+      ".write": "auth != null && auth.uid == '2hxdhj34i4f7kef9l8BxsPqbrLq1'"
     },
     "portalInvites": {
-      ".read": "auth != null && auth.token.email == 'yzhsage@gmail.com'",
+      ".read": "auth != null && auth.uid == '2hxdhj34i4f7kef9l8BxsPqbrLq1'",
       "$code": {
-        ".read": "auth != null && (auth.token.email == 'yzhsage@gmail.com' || (data.exists() && data.child('revoked').val() != true && (!data.child('claimedBy').exists() || data.child('claimedBy').val() == auth.uid)))",
-        ".write": "auth != null && (auth.token.email == 'yzhsage@gmail.com' || (data.exists() && !data.child('claimedBy').exists() && data.child('revoked').val() != true && newData.child('claimedBy').val() == auth.uid && newData.child('studentId').val() == data.child('studentId').val() && newData.child('code').val() == data.child('code').val() && newData.child('role').val() == data.child('role').val() && newData.child('revoked').val() == data.child('revoked').val() && newData.child('createdAt').val() == data.child('createdAt').val()))"
+        ".read": "auth != null && (auth.uid == '2hxdhj34i4f7kef9l8BxsPqbrLq1' || (data.exists() && data.child('revoked').val() != true && (!data.child('claimedBy').exists() || data.child('claimedBy').val() == auth.uid)))",
+        ".write": "auth != null && (auth.uid == '2hxdhj34i4f7kef9l8BxsPqbrLq1' || (data.exists() && !data.child('claimedBy').exists() && data.child('revoked').val() != true && newData.child('claimedBy').val() == auth.uid && newData.child('studentId').val() == data.child('studentId').val() && newData.child('code').val() == data.child('code').val() && newData.child('role').val() == data.child('role').val() && newData.child('revoked').val() == data.child('revoked').val() && newData.child('createdAt').val() == data.child('createdAt').val()))"
       }
     },
     "portalAccounts": {
-      ".read": "auth != null && auth.token.email == 'yzhsage@gmail.com'",
-      ".write": "auth != null && auth.token.email == 'yzhsage@gmail.com'",
+      ".read": "auth != null && auth.uid == '2hxdhj34i4f7kef9l8BxsPqbrLq1'",
+      ".write": "auth != null && auth.uid == '2hxdhj34i4f7kef9l8BxsPqbrLq1'",
       "$uid": {
-        ".read": "auth != null && (auth.uid == $uid || auth.token.email == 'yzhsage@gmail.com')",
-        ".write": "auth != null && (auth.uid == $uid || auth.token.email == 'yzhsage@gmail.com')",
+        ".read": "auth != null && (auth.uid == $uid || auth.uid == '2hxdhj34i4f7kef9l8BxsPqbrLq1')",
+        ".write": "auth != null && (auth.uid == $uid || auth.uid == '2hxdhj34i4f7kef9l8BxsPqbrLq1')",
         "uid": {
           ".validate": "newData.val() == $uid"
         },
@@ -77,7 +77,7 @@
         },
         "studentIds": {
           "$studentId": {
-            ".validate": "auth.token.email == 'yzhsage@gmail.com' || (newData.isString() && root.child('portalInvites').child(newData.val()).child('claimedBy').val() == $uid && root.child('portalInvites').child(newData.val()).child('studentId').val() == $studentId)"
+            ".validate": "auth.uid == '2hxdhj34i4f7kef9l8BxsPqbrLq1' || (newData.isString() && root.child('portalInvites').child(newData.val()).child('claimedBy').val() == $uid && root.child('portalInvites').child(newData.val()).child('studentId').val() == $studentId)"
           }
         },
         "$other": {
@@ -86,11 +86,11 @@
       }
     },
     "portalStudentData": {
-      ".read": "auth != null && auth.token.email == 'yzhsage@gmail.com'",
-      ".write": "auth != null && auth.token.email == 'yzhsage@gmail.com'",
+      ".read": "auth != null && auth.uid == '2hxdhj34i4f7kef9l8BxsPqbrLq1'",
+      ".write": "auth != null && auth.uid == '2hxdhj34i4f7kef9l8BxsPqbrLq1'",
       "$studentId": {
-        ".read": "auth != null && (auth.token.email == 'yzhsage@gmail.com' || (root.child('students').child($studentId).exists() && root.child('portalAccounts').child(auth.uid).child('studentIds').child($studentId).isString() && root.child('portalInvites').child(root.child('portalAccounts').child(auth.uid).child('studentIds').child($studentId).val()).child('claimedBy').val() == auth.uid && root.child('portalInvites').child(root.child('portalAccounts').child(auth.uid).child('studentIds').child($studentId).val()).child('revoked').val() != true))",
-        ".write": "auth != null && auth.token.email == 'yzhsage@gmail.com'"
+        ".read": "auth != null && (auth.uid == '2hxdhj34i4f7kef9l8BxsPqbrLq1' || (root.child('students').child($studentId).exists() && root.child('portalAccounts').child(auth.uid).child('studentIds').child($studentId).isString() && root.child('portalInvites').child(root.child('portalAccounts').child(auth.uid).child('studentIds').child($studentId).val()).child('claimedBy').val() == auth.uid && root.child('portalInvites').child(root.child('portalAccounts').child(auth.uid).child('studentIds').child($studentId).val()).child('revoked').val() != true))",
+        ".write": "auth != null && auth.uid == '2hxdhj34i4f7kef9l8BxsPqbrLq1'"
       }
     }
   }
