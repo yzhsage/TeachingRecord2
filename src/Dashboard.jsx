@@ -7,7 +7,7 @@ import { feesByClass, missingVideoRows, overdueFeeRows, recentAttendanceByClass,
 /* 今日工作台: everything that needs the teacher today, in one place.
    Reads the same per-class records the other screens load; clicking a
    row jumps straight to the screen that fixes it. */
-export default function Dashboard({ classes, calendarEvents, loadDashboardData, onOpenClass, onNavigate, backupOverdue, daysSinceBackup, onOpenBackup }) {
+export default function Dashboard({ classes, calendarEvents, loadDashboardData, onOpenClass, onNavigate, onOpenVideo, backupOverdue, daysSinceBackup, onOpenBackup }) {
   const today = todayStr();
   const [attendanceMap, setAttendanceMap] = useState({});
   const [feeMap, setFeeMap] = useState({});
@@ -97,7 +97,7 @@ export default function Dashboard({ classes, calendarEvents, loadDashboardData, 
               </button>
             ))}
             {missingVideos.slice(0, 5).map(({ cls, date, absent }) => (
-              <button key={`${cls.id}|${date}`} className="dash-todo" onClick={() => onNavigate("videos")}>
+              <button key={`${cls.id}|${date}`} className="dash-todo" onClick={() => onOpenVideo(cls.id, date)}>
                 <Video size={17} />
                 <span className="dash-todo-main"><strong>{cls.name} 上課影片未填</strong><small>{fmtDateShort(date)} · {absent.join("、")}</small></span>
                 <span className="dash-todo-go">填連結</span>

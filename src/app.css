@@ -657,3 +657,4 @@ button:focus-visible, a:focus-visible, select:focus-visible, input:focus-visible
 }
 .check-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; color: var(--ink-soft); font-size: 13px; cursor: pointer; }
 .check-row input { width: 18px; height: 18px; flex: none; }
+.lesson-video-card-highlight { outline: 2px solid var(--blue); outline-offset: 2px; box-shadow: var(--shadow-lift); }
