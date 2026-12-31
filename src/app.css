@@ -617,3 +617,41 @@ button:focus-visible, a:focus-visible, select:focus-visible, input:focus-visible
   button, input, select, textarea, .class-card, .dash-todo { transition: none; }
   button:active, .class-card:hover, .dash-todo:hover { transform: none; }
 }
+
+/* ===== 點名列手機版: name on top, status buttons as a full-width grid.
+   The desktop flex row squeezed the name into a narrow column and
+   wrapped the seven status buttons into three ragged lines. ===== */
+@media (max-width: 720px) {
+  .roll-row {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    grid-template-areas: "name stop" "status status";
+    gap: 8px 10px;
+    padding: 12px;
+  }
+  .roll-name {
+    grid-area: name;
+    min-width: 0;
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 2px 8px;
+    font-size: 15px;
+  }
+  .roll-school { font-size: 12px; }
+  .roll-row > .btn-ghost { grid-area: stop; align-self: start; }
+  .roll-row > .confirm-inline { grid-column: 1 / -1; }
+  .status-group {
+    grid-area: status;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 6px;
+  }
+  /* Visual order: 出席 請假 曠課 延課 / 假期 ＋遲到 ＋早退
+     (DOM order stays 出席 請假 曠課 遲到 早退 延課 假期) */
+  .status-group .status-btn:nth-child(6) { order: 4; }
+  .status-group .status-btn:nth-child(7) { order: 5; }
+  .status-group .status-btn:nth-child(4) { order: 6; }
+  .status-group .status-btn:nth-child(5) { order: 7; }
+  .status-btn { min-height: 42px; padding: 6px 2px; font-size: 13px; border-radius: 9px; }
+}
