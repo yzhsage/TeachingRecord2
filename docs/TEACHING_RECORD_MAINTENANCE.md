@@ -294,7 +294,7 @@ GitHub Pages 不會自動發布 Firebase Rules；Rules 的發布仍須在 Fireba
 
 ### P0：資料安全與可恢復性
 
-第一優先是把 `firebase.rules.json` 從 email 條件改成固定 Firebase UID，並在 Firebase Console 實際驗證未登入、錯誤帳號、教師帳號與家長帳戶的讀寫結果（家長只能讀自己綁定學生的副本）。資料讀取失敗與「資料確實為空」已由 `src/firebaseRead.js` 明確區分，後續修改讀取路徑時要維持這個行為。備份匯入前會自動下載目前資料的快照，誤匯入可匯回快照回復。
+第一優先是把 `firebase.rules.json` 從 email 條件改成固定 Firebase UID，並在 Firebase Console 實際驗證未登入、錯誤帳號、教師帳號與家長帳戶的讀寫結果（家長只能讀自己綁定學生的副本）。2026-12-31 老師決定合併規劃「小墨專用帳號」：把小墨帳號的 UID 加入允許名單，讓小墨能直接讀寫段考範圍與行事曆等資料；權限範圍要先定清楚（原則上只碰 `examRanges` 與行事曆，不碰收費與學生個資），憑證走 Secure Vault，不寫入文件或 Git。資料讀取失敗與「資料確實為空」已由 `src/firebaseRead.js` 明確區分，後續修改讀取路徑時要維持這個行為。備份匯入前會自動下載目前資料的快照，誤匯入可匯回快照回復。
 
 ### P1：測試與工程穩定性
 
