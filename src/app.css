@@ -655,3 +655,5 @@ button:focus-visible, a:focus-visible, select:focus-visible, input:focus-visible
   .status-group .status-btn:nth-child(5) { order: 7; }
   .status-btn { min-height: 42px; padding: 6px 2px; font-size: 13px; border-radius: 9px; }
 }
+.check-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; color: var(--ink-soft); font-size: 13px; cursor: pointer; }
+.check-row input { width: 18px; height: 18px; flex: none; }

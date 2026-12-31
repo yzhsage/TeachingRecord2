@@ -40,3 +40,17 @@ test("senior-high math splits into 數學A / 數學B, junior-high groups do not"
     ["台南二中|高二|數學A", "台南二中|高二|數學B"]
   );
 });
+
+test("rangeTextFor falls back to pre-split 數學 entries", async () => {
+  const { rangeTextFor, examRangeKey } = await import("../src/examRange.js");
+  const entries = {
+    [examRangeKey({ term: "115-1-3", grade: "高二", school: "台南二中", subject: "數學" })]:
+      { term: "115-1-3", grade: "高二", school: "台南二中", subject: "數學", text: "舊範圍" },
+  };
+  assert.equal(rangeTextFor(entries, { term: "115-1-3", grade: "高二", school: "台南二中", subject: "數學A" }), "舊範圍");
+  assert.equal(rangeTextFor(entries, { term: "115-1-3", grade: "高二", school: "台南二中", subject: "數學B" }), "舊範圍");
+  assert.equal(rangeTextFor(entries, { term: "115-1-3", grade: "高二", school: "台南女中", subject: "數學A" }), "");
+  const exact = { ...entries, [examRangeKey({ term: "115-1-3", grade: "高二", school: "台南二中", subject: "數學A" })]:
+    { term: "115-1-3", grade: "高二", school: "台南二中", subject: "數學A", text: "A 範圍" } };
+  assert.equal(rangeTextFor(exact, { term: "115-1-3", grade: "高二", school: "台南二中", subject: "數學A" }), "A 範圍");
+});

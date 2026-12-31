@@ -45,7 +45,7 @@ function attendanceForClass(value, journalValue, classId) {
   const output = {};
   for (const record of Object.values(journalValue || {})) {
     if (record.classId !== classId) continue;
-    output[record.date] = { note: record.note || "", content: record.content || "", videoUrl: record.videoUrl || "", records: {} };
+    output[record.date] = { note: record.note || "", content: record.content || "", videoUrl: record.videoUrl || "", ...(record.videoNone ? { videoNone: true } : {}), records: {} };
   }
   for (const [id, record] of entries(value)) {
     if (record.classId !== classId) continue;
@@ -173,9 +173,9 @@ async function saveAttendance(classId, value) {
   const nextAttendance = {};
   const nextJournals = {};
   for (const [date, day] of entries(value)) {
-    if (day?.note || day?.content || day?.videoUrl) {
+    if (day?.note || day?.content || day?.videoUrl || day?.videoNone) {
       const id = `journal_${classId}_${date}`.replace(/[^A-Za-z0-9_-]/g, "_");
-      nextJournals[id] = { id, classId, date, note: day.note || "", content: day.content || "", videoUrl: day.videoUrl || "" };
+      nextJournals[id] = { id, classId, date, note: day.note || "", content: day.content || "", videoUrl: day.videoUrl || "", ...(day.videoNone ? { videoNone: true } : {}) };
     }
     for (const [studentId, status] of entries(day?.records)) {
       if (status === "" || status == null || (Array.isArray(status) && status.length === 0)) continue;

@@ -3,7 +3,7 @@ import { onValue, ref, set } from "firebase/database";
 import { db } from "./firebase";
 import { eventDates } from "./calendar";
 import { fmtDateShort } from "./dateFormat.js";
-import { examRangeCombosForClass, examRangeKey, examTermLabel, examTermOf, nextExamTerm } from "./examRange.js";
+import { examRangeCombosForClass, examRangeKey, examTermLabel, examTermOf, nextExamTerm, rangeTextFor } from "./examRange.js";
 
 export function RangeField({ label, ariaLabel, saved, disabled, onSave }) {
   const [draft, setDraft] = useState(saved);
@@ -53,7 +53,8 @@ export default function ExamRangePanel({ cls, date, events, studentIndex }) {
   const combos = examRangeCombosForClass(cls, { studentIndex, today: date });
   const schools = [...new Set(combos.map((c) => c.school))];
   const keyOf = (combo) => examRangeKey({ term, grade: combo.grade, school: combo.school, subject: combo.subject });
-  const filled = combos.filter((combo) => entries[keyOf(combo)]?.text).length;
+  const textOf = (combo) => rangeTextFor(entries, { term, grade: combo.grade, school: combo.school, subject: combo.subject });
+  const filled = combos.filter((combo) => textOf(combo)).length;
 
   function examDate(school) {
     const dates = (events || [])
@@ -82,7 +83,7 @@ export default function ExamRangePanel({ cls, date, events, studentIndex }) {
           <strong>{school}{examDate(school) && <span className="section-hint"> {examDate(school)} 考</span>}</strong>
           {combos.filter((combo) => combo.school === school).map((combo) => (
             <RangeField key={keyOf(combo)} label={[combo.grade, combo.subject].filter(Boolean).join(" ") || "範圍"} ariaLabel={`${school}${combo.grade}${combo.subject}段考範圍`}
-              saved={entries[keyOf(combo)]?.text || ""} disabled={status !== "ready"} onSave={(text) => save(combo, text)} />
+              saved={textOf(combo)} disabled={status !== "ready"} onSave={(text) => save(combo, text)} />
           ))}
         </div>
       ))}

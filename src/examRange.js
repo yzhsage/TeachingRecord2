@@ -86,3 +86,24 @@ export function examRangeCombosForClass(cls, { studentIndex, today } = {}) {
     a.grade.localeCompare(b.grade, "zh-Hant") ||
     a.subject.localeCompare(b.subject, "zh-Hant"));
 }
+
+/**
+ * Text for one range, falling back to entries saved under older keys:
+ * before the 數學A/數學B split both tracks shared subject "數學", and
+ * older panels keyed by class grade instead of the student's grade.
+ * The old entry stays untouched; editing the field saves under the
+ * current key, which then takes over.
+ */
+export function rangeTextFor(entries, { term, grade, school, subject }) {
+  const exact = entries?.[examRangeKey({ term, grade, school, subject })]?.text;
+  if (exact) return exact;
+  const subjects = [subject];
+  if (/^數學[AB]$/.test(subject || "")) subjects.push("數學", `數${subject.slice(-1)}`);
+  for (const sub of subjects) {
+    const text = entries?.[examRangeKey({ term, grade, school, subject: sub })]?.text;
+    if (text) return text;
+  }
+  const legacy = Object.values(entries || {}).find((item) =>
+    item && item.term === term && item.school === school && subjects.includes(item.subject) && item.text);
+  return legacy?.text || "";
+}

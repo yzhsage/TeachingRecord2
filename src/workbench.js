@@ -4,7 +4,7 @@
 
 import { eventDates } from "./calendar.js";
 import { normalizeAttendanceStatus } from "./attendance.js";
-import { examRangeCombosForClass, examRangeKey, examTermLabel, examTermOf } from "./examRange.js";
+import { examRangeCombosForClass, examRangeKey, examTermLabel, examTermOf, rangeTextFor } from "./examRange.js";
 import { addDays, daysBetween, getSessionInfo } from "./schedule.js";
 import { membershipAtDate } from "./students.js";
 
@@ -84,7 +84,7 @@ export function missingVideoRows(classes, attendanceMap, from, to) {
   for (const cls of classes) {
     const data = attendanceMap[cls.id] || {};
     for (const [date, day] of Object.entries(data)) {
-      if (date < from || date > to || day?.videoUrl) continue;
+      if (date < from || date > to || day?.videoUrl || day?.videoNone) continue;
       const absent = Object.entries(day?.records || {})
         .filter(([, v]) => normalizeAttendanceStatus(v).some((x) => x === "請假" || x === "曠課"))
         .map(([studentId]) => (cls.students || []).find((s) => s.id === studentId)?.name || studentId);
@@ -154,7 +154,7 @@ export function examZoneRows({ classes, events, entries, term, today, studentInd
       .sort((a, b) => a.grade.localeCompare(b.grade, "zh-Hant") || a.subject.localeCompare(b.subject, "zh-Hant"))
       .map((combo) => {
         const key = examRangeKey({ term, grade: combo.grade, school, subject: combo.subject });
-        return { ...combo, key, text: entries?.[key]?.text || "" };
+        return { ...combo, key, text: rangeTextFor(entries, { term, grade: combo.grade, school, subject: combo.subject }) };
       });
     const first = dates.find((d) => d >= today) || "";
     return {
@@ -206,6 +206,7 @@ export function recentAttendanceByClass(classes, attendanceRows, journalRows, si
     if (!row || !known.has(row.classId) || !row.date || row.date < since) continue;
     const day = dayOf(row.classId, row.date);
     day.note = row.note || ""; day.content = row.content || ""; day.videoUrl = row.videoUrl || "";
+    if (row.videoNone) day.videoNone = true;
   }
   for (const row of Object.values(attendanceRows || {})) {
     if (!row || !known.has(row.classId) || !row.date || row.date < since) continue;
