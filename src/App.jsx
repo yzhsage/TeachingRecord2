@@ -1044,6 +1044,7 @@ export default function App() {
         <ExamZone
           classes={classes.filter((c) => !c.archived)}
           calendarEvents={allCalendarEvents}
+          studentIndex={studentIndex}
           onToast={setToast}
         />
       )}

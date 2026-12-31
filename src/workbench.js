@@ -6,7 +6,7 @@ import { eventDates } from "./calendar.js";
 import { normalizeAttendanceStatus } from "./attendance.js";
 import { examRangeKey, examTermLabel, examTermOf } from "./examRange.js";
 import { addDays, daysBetween, getSessionInfo } from "./schedule.js";
-import { membershipAtDate } from "./students.js";
+import { isStudentStoppedOnDate, membershipAtDate, studentDisplay } from "./students.js";
 
 const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
 export const chargeAmount = (c) => num(c.tuition) + num(c.materials) - num(c.discount);
@@ -133,16 +133,23 @@ export function upcomingExams(events, today, withinDays = 14) {
  * with its exam dates from the calendar and every grade/subject range
  * the teacher still has to ask about.
  */
-export function examZoneRows({ classes, events, entries, term, today }) {
+export function examZoneRows({ classes, events, entries, term, today, studentIndex }) {
   const combos = new Map(); // school -> Map<key, {grade, subject, classNames}>
   for (const cls of classes) {
     const subjects = (cls.subjects || []).length ? cls.subjects : [cls.subject || ""];
-    const schools = new Set((cls.students || []).map((s) => s.school).filter(Boolean));
-    for (const school of schools) {
+    for (const student of cls.students || []) {
+      // Only students still in class today: a student who quit （停班） or
+      // has not joined yet must not keep their school/grade on the list.
+      if (isStudentStoppedOnDate(student, today)) continue;
+      if (student.joinDate && student.joinDate > today) continue;
+      const display = studentDisplay(student, studentIndex, cls);
+      const school = (display.school || "").trim();
+      if (!school) continue;
+      const grade = (display.grade || cls.grade || "").trim();
       if (!combos.has(school)) combos.set(school, new Map());
       for (const subject of subjects) {
-        const key = `${cls.grade || ""}|${subject}`;
-        const combo = combos.get(school).get(key) || { grade: cls.grade || "", subject, classNames: [] };
+        const key = `${grade}|${subject}`;
+        const combo = combos.get(school).get(key) || { grade, subject, classNames: [] };
         if (!combo.classNames.includes(cls.name)) combo.classNames.push(cls.name);
         combos.get(school).set(key, combo);
       }

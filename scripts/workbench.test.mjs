@@ -89,7 +89,10 @@ test("upcomingExams keeps school and major exams inside the window", () => {
 test("examZoneRows joins schools, dates and ranges; summary text lists missing", () => {
   const events = [{ type: "schoolExam", title: "安南三段", schools: ["安南國中"], dates: ["2027-01-18", "2027-01-19"] }];
   const entries = { "115-1-3|國二|安南國中|數學": { text: "第 3 章" } };
-  const rows = examZoneRows({ classes: [cls], events, entries, term: "115-1-3", today });
+  // cls 的和順學生已退班（endDate 2026-12-01），另外加一位在班的和順學生
+  const cls2 = { ...cls, id: "c2", name: "國二自然", subject: "自然",
+    students: [{ id: "s9", name: "小光", school: "和順國中", joinDate: "2026-09-01", membership: "active" }] };
+  const rows = examZoneRows({ classes: [cls, cls2], events, entries, term: "115-1-3", today });
   assert.equal(rows[0].school, "安南國中");
   assert.equal(rows[0].daysUntil, 18);
   assert.deepEqual([rows[0].filled, rows[0].missing], [1, 0]);
@@ -124,4 +127,19 @@ test("recentAttendanceByClass keeps only recent dates and known classes", async 
   assert.equal(map.c1["2026-12-31"].videoUrl, "https://example.com/v");
   const fees = feesByClass([cls], { f1: { classId: "c1", id: "f1" }, f2: { classId: "other", id: "f2" } });
   assert.deepEqual(fees.c1.charges.map((c) => c.id), ["f1"]);
+});
+
+test("examZoneRows only lists schools/grades of students still in class", () => {
+  const mixed = {
+    ...cls,
+    students: [
+      { id: "s1", name: "在班生", school: "安南國中", grade: "國二", joinDate: "2026-09-01", membership: "active" },
+      { id: "s2", name: "退班生", school: "土城國中", grade: "國二", joinDate: "2026-09-01", membership: "stopped", endDate: "2026-12-28" },
+      { id: "s3", name: "未入班", school: "南大附中", grade: "國二", joinDate: "2027-02-01", membership: "active" },
+      { id: "s4", name: "跨年級", school: "瀛海中學", grade: "國一", joinDate: "2026-09-01", membership: "active" },
+    ],
+  };
+  const rows = examZoneRows({ classes: [mixed], events: [], entries: {}, term: "115-1-3", today });
+  assert.deepEqual(rows.map((r) => r.school).sort(), ["安南國中", "瀛海中學"]);
+  assert.deepEqual(rows.find((r) => r.school === "瀛海中學").ranges.map((r) => r.grade), ["國一"]);
 });

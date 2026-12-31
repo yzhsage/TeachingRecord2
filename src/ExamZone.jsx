@@ -11,7 +11,7 @@ import { buildExamSummaryText, examZoneRows, upcomingExams } from "./workbench.j
 /* 段考專區: every school's exam dates and ranges for one term on a
    single screen, sorted by who exams first. Ranges edit in place and
    save to the same examRanges nodes the attendance-page panel uses. */
-export default function ExamZone({ classes, calendarEvents, onToast }) {
+export default function ExamZone({ classes, calendarEvents, studentIndex, onToast }) {
   const today = todayStr();
   const [entries, setEntries] = useState({});
   const [status, setStatus] = useState("loading");
@@ -32,8 +32,8 @@ export default function ExamZone({ classes, calendarEvents, onToast }) {
   }, [entries, year, current, term]);
 
   const rows = useMemo(
-    () => examZoneRows({ classes, events: calendarEvents, entries, term, today }),
-    [classes, calendarEvents, entries, term, today]
+    () => examZoneRows({ classes, events: calendarEvents, entries, term, today, studentIndex }),
+    [classes, calendarEvents, entries, term, today, studentIndex]
   );
   const majorExams = useMemo(
     () => upcomingExams(calendarEvents, today, 120).filter((row) => row.event.type === "majorExam"),
