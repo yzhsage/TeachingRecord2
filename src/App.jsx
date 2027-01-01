@@ -649,10 +649,10 @@ function Toast({ message, onClose }) {
 /* App                                                                  */
 /* ------------------------------------------------------------------ */
 
-export default function App() {
+export default function App({ restricted = false }) {
   const [ready, setReady] = useState(false);
   const [classes, setClassesRaw] = useState([]);
-  const [view, setView] = useState("dashboard");
+  const [view, setView] = useState(restricted ? "exams" : "dashboard");
   const [videoTarget, setVideoTarget] = useState(null); // { classId, date } from the dashboard
   const updateReady = useUpdateCheck();
   const [selectedId, setSelectedId] = useState(null);
@@ -801,6 +801,7 @@ export default function App() {
   }
 
   useEffect(() => {
+    if (restricted) return;
     (async () => {
       try {
         const v = await loadKey("lastBackupAt", null);
@@ -1042,6 +1043,7 @@ export default function App() {
         setView={setView}
         backupOverdue={backupOverdue}
         onToggleBackup={() => setBackupOpen((v) => !v)}
+        restricted={restricted}
       />
       {failedLoadCount > 0 && (
         <div className="load-error-banner" role="alert">
@@ -1305,7 +1307,7 @@ function LessonVideoRow({ row, studentIndex, status, highlighted, onSave, onVide
 /* Top nav                                                              */
 /* ------------------------------------------------------------------ */
 
-function TopNav({ view, setView, backupOverdue, onToggleBackup }) {
+function TopNav({ view, setView, backupOverdue, onToggleBackup, restricted = false }) {
   const saveStatus = useGlobalSaveStatus();
   return (
     <header className="topnav">
@@ -1316,16 +1318,16 @@ function TopNav({ view, setView, backupOverdue, onToggleBackup }) {
         </div>
       </div>
       <nav className="nav-pills" aria-label="主要導覽">
-        <button className={"pill nav-pill" + (view === "dashboard" ? " pill-active" : "")} onClick={() => setView("dashboard")}><LayoutDashboard size={15} />工作台</button>
+        {!restricted && <button className={"pill nav-pill" + (view === "dashboard" ? " pill-active" : "")} onClick={() => setView("dashboard")}><LayoutDashboard size={15} />工作台</button>}
         <button className={"pill nav-pill" + (view === "today" ? " pill-active" : "")} onClick={() => setView("today")}><CalendarDays size={15} />行事曆</button>
         <button className={"pill nav-pill" + (view === "exams" ? " pill-active" : "")} onClick={() => setView("exams")}><CalendarClock size={15} />段考專區</button>
-        <button className={"pill nav-pill" + (view === "classes" || view === "detail" ? " pill-active" : "")} onClick={() => setView("classes")}><Users size={15} />所有班級</button>
-        <button className={"pill nav-pill" + (view === "students" ? " pill-active" : "")} onClick={() => setView("students")}><GraduationCap size={15} />學生總覽</button>
-        <button className={"pill nav-pill" + (view === "videos" ? " pill-active" : "")} onClick={() => setView("videos")}><Video size={15} />上課影片</button>
+        {!restricted && <button className={"pill nav-pill" + (view === "classes" || view === "detail" ? " pill-active" : "")} onClick={() => setView("classes")}><Users size={15} />所有班級</button>}
+        {!restricted && <button className={"pill nav-pill" + (view === "students" ? " pill-active" : "")} onClick={() => setView("students")}><GraduationCap size={15} />學生總覽</button>}
+        {!restricted && <button className={"pill nav-pill" + (view === "videos" ? " pill-active" : "")} onClick={() => setView("videos")}><Video size={15} />上課影片</button>}
       </nav>
       <div className="topnav-actions">
         <SaveIndicator status={saveStatus.status} onRetry={saveStatus.retry} errorMessage={saveStatus.errorMessage} />
-        <button className={"pill utility-pill" + (backupOverdue ? " pill-warning" : "")} onClick={onToggleBackup} title="資料備份">備份{backupOverdue ? " · 待處理" : ""}</button>
+        {!restricted && <button className={"pill utility-pill" + (backupOverdue ? " pill-warning" : "")} onClick={onToggleBackup} title="資料備份">備份{backupOverdue ? " · 待處理" : ""}</button>}
         <button className="pill utility-pill logout-pill" onClick={() => signOut(auth)} title="登出">登出</button>
       </div>
     </header>

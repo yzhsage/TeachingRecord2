@@ -10,3 +10,17 @@ export const TEACHER_LOGIN_EMAIL = "yzhsage@gmail.com";
 export function isTeacherUser(user) {
   return user?.uid === TEACHER_UID;
 }
+
+/* 小墨專用帳號（2027-01-01 老師核准）：前端視為受限管理員，
+   只顯示行事曆與段考專區；實際權限由 firebase.rules.json 把關：
+   examRanges、calendarEvents 可讀寫，students、classes 唯讀，
+   其餘節點（收費、成績、點名、家長入口等）一律禁止。 */
+export const MUSE_UID = "QlAis7oTKrTBTGBv4nFVKirVfuE2";
+
+export function isMuseUser(user) {
+  return user?.uid === MUSE_UID;
+}
+
+export function isAdminUser(user) {
+  return isTeacherUser(user) || isMuseUser(user);
+}

@@ -5,7 +5,7 @@ import { auth } from "./firebase";
    teacher landing screen must not wait for. */
 const ParentPortal = lazy(() => import("./ParentPortal.jsx"));
 import { THEME_CSS } from "./theme.js";
-import { TEACHER_LOGIN_EMAIL, isTeacherUser } from "./teacherIdentity.js";
+import { TEACHER_LOGIN_EMAIL, isAdminUser, isMuseUser } from "./teacherIdentity.js";
 
 const googleProvider = new GoogleAuthProvider();
 
@@ -51,8 +51,8 @@ export default function AuthGate({ children }) {
   }
 
   if (user === undefined) return <div className="auth-shell"><div className="auth-loading">載入中…</div><style>{AUTH_CSS}</style></div>;
-  if (user && !isTeacherUser(user)) return <Suspense fallback={<div className="auth-shell"><div className="auth-loading">載入中…</div><style>{AUTH_CSS}</style></div>}><ParentPortal user={user} /></Suspense>;
-  if (user) return children;
+  if (user && !isAdminUser(user)) return <Suspense fallback={<div className="auth-shell"><div className="auth-loading">載入中…</div><style>{AUTH_CSS}</style></div>}><ParentPortal user={user} /></Suspense>;
+  if (user) return React.cloneElement(children, { restricted: isMuseUser(user) });
 
   return (
     <div className="auth-shell">

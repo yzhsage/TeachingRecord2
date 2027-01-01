@@ -165,7 +165,7 @@ npm run sync:holidays
 
 系統有兩種身分。教師身分由 `src/teacherIdentity.js` 的固定 Firebase UID（`TEACHER_UID`）認定，`AuthGate.jsx` 與 `ParentPortal.jsx` 共用同一判斷；教師可用管理者密碼（畫面不輸入帳號，登入帳號電子郵件只用於登入）或同一個 Google 帳戶登入。家長／學生以 Google 帳戶或電子郵件註冊登入，輸入 8 碼認證碼綁定學生後進入唯讀入口。Firebase Web API key 出現在前端是正常現象，真正的安全邊界是 Firebase Authentication 與 Realtime Database Rules [8]。
 
-`firebase.rules.json` 以教師固定 UID 限制正式資料節點（`students/`、`classes/`、`attendance/` 等）的讀寫，其他路徑預設拒絕；小墨專用帳號 UID 只允許讀寫 `examRanges` 與 `calendarEvents`。家長／學生僅能讀取 `portalStudentData/<自己綁定的學生 id>` 與自己的 `portalAccounts/<uid>`；認證碼節點只允許在未被使用、未停用時被綁定帳戶認領，且綁定寫入會驗證認證碼確實指向該學生。發布副本不含老師私人備註，小班級隱藏班平均，避免家長反推其他學生分數。更換教師帳號時必須同步修改：
+`firebase.rules.json` 以教師固定 UID 限制正式資料節點（`students/`、`classes/`、`attendance/` 等）的讀寫，其他路徑預設拒絕；小墨專用帳號 UID（2027-01-01 老師核准）允許讀寫 `examRanges` 與 `calendarEvents`，`students` 與 `classes` 唯讀，其餘節點禁止；前端把小墨 UID 視為受限管理員，只顯示行事曆與段考專區、無備份入口，家長入口管理功能仍只認老師 UID。家長／學生僅能讀取 `portalStudentData/<自己綁定的學生 id>` 與自己的 `portalAccounts/<uid>`；認證碼節點只允許在未被使用、未停用時被綁定帳戶認領，且綁定寫入會驗證認證碼確實指向該學生。發布副本不含老師私人備註，小班級隱藏班平均，避免家長反推其他學生分數。更換教師帳號時必須同步修改：
 
 | 檔案／位置 | 要修改的內容 |
 |---|---|
@@ -293,7 +293,7 @@ GitHub Pages 不會自動發布 Firebase Rules；Rules 的發布仍須在 Fireba
 
 ### P0：資料安全與可恢復性
 
-第一優先是發布已完成的 UID 版 `firebase.rules.json`（老師固定 UID；小墨專用帳號 UID 只開 `examRanges` 與 `calendarEvents`，不碰收費與學生個資，憑證走 Secure Vault、不寫入文件或 Git），並在 Firebase Console 實際驗證未登入、錯誤帳號、教師帳號、小墨帳號與家長帳戶的讀寫結果（家長只能讀自己綁定學生的副本）。發布前先確認老師 Google 與管理者密碼登入是否為同一個 UID。資料讀取失敗與「資料確實為空」已由 `src/firebaseRead.js` 明確區分，後續修改讀取路徑時要維持這個行為。備份匯入前會自動下載目前資料的快照，誤匯入可匯回快照回復。
+UID 版 `firebase.rules.json` 已發布、未登入讀取已驗證被擋（2027-01-01）。2027-01-01 另加小墨受限管理員範圍（`students`、`classes` 唯讀），規則檔更新後須由老師在 Firebase Console 重新貼上發布；發布後驗證小墨帳號只能讀學生班級、只能寫 `examRanges` 與 `calendarEvents`，收費、成績、點名與家長入口節點皆被拒。憑證走 Secure Vault、不寫入文件或 Git。資料讀取失敗與「資料確實為空」已由 `src/firebaseRead.js` 明確區分，後續修改讀取路徑時要維持這個行為。備份匯入前會自動下載目前資料的快照，誤匯入可匯回快照回復。
 
 ### P1：測試與工程穩定性
 

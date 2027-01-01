@@ -3,11 +3,11 @@
     ".read": false,
     ".write": false,
     "students": {
-      ".read": "auth != null && auth.uid == '2hxdhj34i4f7kef9l8BxsPqbrLq1'",
+      ".read": "auth != null && (auth.uid == '2hxdhj34i4f7kef9l8BxsPqbrLq1' || auth.uid == 'QlAis7oTKrTBTGBv4nFVKirVfuE2')",
       ".write": "auth != null && auth.uid == '2hxdhj34i4f7kef9l8BxsPqbrLq1'"
     },
     "classes": {
-      ".read": "auth != null && auth.uid == '2hxdhj34i4f7kef9l8BxsPqbrLq1'",
+      ".read": "auth != null && (auth.uid == '2hxdhj34i4f7kef9l8BxsPqbrLq1' || auth.uid == 'QlAis7oTKrTBTGBv4nFVKirVfuE2')",
       ".write": "auth != null && auth.uid == '2hxdhj34i4f7kef9l8BxsPqbrLq1'"
     },
     "attendance": {
